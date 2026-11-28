@@ -172,13 +172,6 @@ func ensureClientPrefTables(ctx context.Context) {
 			CREATED_AT VARCHAR(32) DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_chat_image_created ON chat_image(CREATED_AT)`,
-		`CREATE TABLE IF NOT EXISTS user_contact (
-			OWNER_ID INTEGER NOT NULL,
-			CONTACT_ID INTEGER NOT NULL,
-			REMARK VARCHAR(64) DEFAULT '',
-			CREATED_AT VARCHAR(32) DEFAULT '',
-			PRIMARY KEY (OWNER_ID, CONTACT_ID)
-		)`,
 	}
 	for _, ddl := range ddls {
 		if _, err := g.DB().Exec(ctx, ddl); err != nil {

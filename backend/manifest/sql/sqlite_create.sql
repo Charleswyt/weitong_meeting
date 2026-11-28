@@ -147,6 +147,17 @@ CREATE TABLE IF NOT EXISTS user_settings (
 );
 
 -- -----------------------------------------------------------------------------
+-- user_contact 私人通讯录，每个账号独立维护备注。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_contact (
+  OWNER_ID INTEGER NOT NULL,
+  CONTACT_ID INTEGER NOT NULL,
+  REMARK VARCHAR(64) DEFAULT '',
+  CREATED_AT VARCHAR(32) DEFAULT '',
+  PRIMARY KEY (OWNER_ID, CONTACT_ID)
+);
+
+-- -----------------------------------------------------------------------------
 -- meeting_appointment 预约单
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS meeting_appointment (
@@ -156,6 +167,7 @@ CREATE TABLE IF NOT EXISTS meeting_appointment (
   THIRD_PARTY_MEETING_ID      VARCHAR(64),                       -- 三方返回的会议 id，回填即代表同步成功
   THIRD_PARTY_MEETING_NUMBER  VARCHAR(12),                       -- 三方 8 位会议号，入会/订阅以它为准
   STARTED_AT                  TIMESTAMP,                         -- 三方实测开会时刻（state.startedAtUnixMs 回填），会中时长以它为起点
+  ENDED_AT                    TIMESTAMP,                         -- 实际结束时间，未知为空
   CREATOR_ID                  BIGINT NOT NULL,                   -- 预约人，逻辑引用 sys_user.id
   HOST_THIRD_PARTY_ACCOUNT    VARCHAR(64) NOT NULL,              -- 主持人三方账号，由登录用户映射自动填入
   START_TIME                  TIMESTAMP NOT NULL,                -- 预约开始时间

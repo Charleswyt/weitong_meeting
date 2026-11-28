@@ -54,6 +54,10 @@ func BuildMeetingOverview(
 			continue
 		}
 		startUnix := it.StartAt()
+		endedAt := it.EndedAt()
+		if endedAt != nil && it.Local != nil && it.Local.StartedAt != nil {
+			startUnix = it.Local.StartedAt.Timestamp()
+		}
 		if !inOverviewWindow(startUnix, winStart, winEnd) {
 			continue
 		}
@@ -86,6 +90,9 @@ func BuildMeetingOverview(
 			durMin = 0
 		}
 		durSec := int64(durMin) * 60
+		if endedAt != nil && startUnix > 0 && endedAt.Timestamp() >= startUnix {
+			durSec = endedAt.Timestamp() - startUnix
+		}
 		res.Duration.TotalSeconds += durSec
 		if isHost {
 			res.Duration.HostedSeconds += durSec
@@ -278,7 +285,13 @@ func buildExtremeVo(it ScheduleItem, title string, startUnix, durSec int64) v1.M
 		id = it.RoomKey
 	}
 	st := time.Unix(startUnix, 0)
-	et := st.Add(time.Duration(durSec) * time.Second)
+	endTime := st.Add(time.Duration(durSec) * time.Second).Format("15:04")
+	if it.Status() == consts.MeetingStatusEnded {
+		endTime = ""
+		if t := it.EndedAt(); t != nil {
+			endTime = time.Unix(t.Timestamp(), 0).Format("15:04")
+		}
+	}
 	hostName := strings.TrimSpace(it.HostAccount())
 	return v1.MeetingOverviewExtremeItemVo{
 		Id:              id,
@@ -286,7 +299,7 @@ func buildExtremeVo(it ScheduleItem, title string, startUnix, durSec int64) v1.M
 		HostName:        hostName,
 		MeetingNo:       it.Number(),
 		StartTime:       st.Format("2006-01-02 15:04"),
-		EndTime:         et.Format("15:04"),
+		EndTime:         endTime,
 		DurationSeconds: durSec,
 	}
 }

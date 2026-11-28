@@ -11,6 +11,7 @@ import (
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gcmd"
 
+	"cloud-conference-backend/internal/migrations"
 	"cloud-conference-backend/internal/password"
 )
 
@@ -35,6 +36,13 @@ var Migrate = gcmd.Command{
 	},
 }
 
+// UpgradeMeetingSchema 可在放行 HTTP 流量前单独迁移已有业务库。
+var UpgradeMeetingSchema = gcmd.Command{
+	Name:  "db-upgrade-meetings",
+	Brief: "幂等升级私人通讯录和实际结束时间，仅适用于已初始化的业务库",
+	Func:  func(ctx context.Context, _ *gcmd.Parser) error { return migrations.UpgradeMeetingSchema(ctx, g.DB()) },
+}
+
 // DbInit 把首次部署要跑的三步收成一个命令：建库+字典/账号种子 → 灌测试账号口令 → 换成哈希。
 // 收成一个命令有两个理由：① 少跑任何一步，现场的症状都是"页面能开但没人登得进去"；
 // ② 拆开写进部署文档，会让人以为"灌口令"是一道需要他处理的凭据工序 —— 实际上种子已在镜像里。
@@ -48,6 +56,9 @@ var DbInit = gcmd.Command{
 			if err := runScript(ctx, db, script); err != nil {
 				return err
 			}
+		}
+		if err := migrations.UpgradeMeetingSchema(ctx, db); err != nil {
+			return err
 		}
 		return hashStoredPasswords(ctx, db)
 	},

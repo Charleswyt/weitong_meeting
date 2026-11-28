@@ -437,7 +437,7 @@ func (s *MeetingService) Stop(ctx context.Context, id, userId int64) (string, er
 	if reason := s.callManagement(ctx, userId, m, "stop"); reason != "" {
 		// 平台侧已经不在跑：本地仍要落终态，否则首页永远挂着「进行中」。
 		if platformAlreadyStopped(reason) {
-			if err := s.setStatusWithReason(ctx, id, consts.MeetingStatusEnded, consts.MeetingEndReasonNormal); err != nil {
+			if err := s.writeStatus(ctx, id, consts.MeetingStatusEnded, consts.MeetingEndReasonNormal, 0); err != nil {
 				return "", err
 			}
 			s.ClearHostAbsent(id)
@@ -445,7 +445,7 @@ func (s *MeetingService) Stop(ctx context.Context, id, userId int64) (string, er
 		}
 		return reason, nil
 	}
-	if err := s.setStatusWithReason(ctx, id, consts.MeetingStatusEnded, consts.MeetingEndReasonNormal); err != nil {
+	if err := s.ConfirmHostEnd(ctx, id); err != nil {
 		return "", err
 	}
 	s.ClearHostAbsent(id)
@@ -514,19 +514,31 @@ func managementUserMessage(raw, action string) string {
 }
 
 func (s *MeetingService) setStatus(ctx context.Context, id int64, status string) error {
-	return s.setStatusWithReason(ctx, id, status, "")
+	return s.writeStatus(ctx, id, status, "", 0)
 }
 
-func (s *MeetingService) setStatusWithReason(ctx context.Context, id int64, status, endReason string) error {
+// ConfirmHostEnd 只在结束命令成功时记录确认时刻。迟到的入会或结束回调不能覆盖终态。
+func (s *MeetingService) ConfirmHostEnd(ctx context.Context, id int64) error {
+	if !session.IsManaged(id) {
+		return nil
+	}
+	return s.writeStatus(ctx, id, consts.MeetingStatusEnded, consts.MeetingEndReasonNormal, time.Now().Unix())
+}
+
+func (s *MeetingService) writeStatus(ctx context.Context, id int64, status, endReason string, stoppedAt int64) error {
 	data := do.MeetingAppointment{Status: status}
 	if endReason != "" {
 		data.EndReason = endReason
 	}
-	_, err := dao.MeetingAppointment.Ctx(ctx).
-		Where(do.MeetingAppointment{Id: id}).
-		Data(data).
-		Update()
-	clearScheduleCache()
+	if status == consts.MeetingStatusEnded && stoppedAt > 0 {
+		data.EndedAt = gtime.NewFromTimeStamp(stoppedAt)
+	}
+	_, err := dao.MeetingAppointment.Ctx(ctx).Where(do.MeetingAppointment{Id: id}).
+		WhereNotIn("STATUS", []string{consts.MeetingStatusEnded, consts.MeetingStatusCancelled, consts.MeetingStatusFailed}).
+		Data(data).Update()
+	if err == nil {
+		clearScheduleCache()
+	}
 	return err
 }
 
@@ -595,10 +607,13 @@ func (s *MeetingService) AutoEndIfHostAbsent(ctx context.Context, registry *sess
 		}
 
 		// 开会人退出已满 5 分钟：通知三方停会并落库为异常退出（abnormal_exit）
-		if reason := s.callManagement(ctx, m.CreatorId, m, "stop"); reason != "" && !platformAlreadyStopped(reason) {
+		stoppedAt := int64(0)
+		if reason := s.callManagement(ctx, m.CreatorId, m, "stop"); reason == "" {
+			stoppedAt = time.Now().Unix()
+		} else if !platformAlreadyStopped(reason) {
 			glog.Warningf(ctx, "自动结束超时会议 %d 调用三方停会未确认（仍将落库终态）: %s", m.Id, reason)
 		}
-		if err := s.setStatusWithReason(ctx, m.Id, consts.MeetingStatusEnded, consts.MeetingEndReasonAbnormalExit); err != nil {
+		if err := s.writeStatus(ctx, m.Id, consts.MeetingStatusEnded, consts.MeetingEndReasonAbnormalExit, stoppedAt); err != nil {
 			glog.Warningf(ctx, "自动结束超时会议 %d 回写终态失败: %v", m.Id, err)
 			continue
 		}
@@ -632,37 +647,71 @@ func IsTerminalStatus(status string) bool {
 // 我们若不回写，本地记录会永远停在 running，首页一直挂"进行中"、入会才被拒。
 // 只允许 running/starting → 终态 这一个方向，不去猜或改写别的状态。
 // 键不是本系统预约单主键时（外部会议）库里没有对应记录，直接跳过。
-func (s *MeetingService) SyncUpstreamStatus(ctx context.Context, id int64, upstream string) error {
-	if upstream == consts.MeetingEndReasonEmpty {
-		return s.SyncUpstreamStatusWithReason(ctx, id, consts.MeetingStatusEnded, consts.MeetingEndReasonEmpty)
-	}
-	return s.SyncUpstreamStatusWithReason(ctx, id, upstream, "")
-}
-
-func (s *MeetingService) SyncUpstreamStatusWithReason(ctx context.Context, id int64, upstream, endReason string) error {
+func (s *MeetingService) SyncUpstreamStatus(ctx context.Context, id int64, upstream string, stoppedAt int64) error {
 	if !session.IsManaged(id) {
 		return nil
 	}
-	var target string
+	status, reason := upstream, ""
 	switch upstream {
-	case "ended":
-		target = consts.MeetingStatusEnded
-	case "cancelled":
-		target = consts.MeetingStatusCancelled
-	case "failed":
-		target = consts.MeetingStatusFailed
-	default:
+	case consts.MeetingEndReasonEmpty:
+		status, reason = consts.MeetingStatusEnded, consts.MeetingEndReasonEmpty
+	case "finished", "closed":
+		status = consts.MeetingStatusEnded
+	}
+	if !IsTerminalStatus(status) {
 		return nil
 	}
 	m, err := s.GetDetail(ctx, id)
 	if err != nil {
 		return err
 	}
-	if m.Status != consts.MeetingStatusRunning && m.Status != consts.MeetingStatusStarting {
-		return nil
+	if status == consts.MeetingStatusEnded && stoppedAt <= 0 && m.EndedAt == nil && !IsTerminalStatus(m.Status) {
+		stoppedAt = s.lookupStoppedAt(ctx, m)
 	}
-	s.ClearHostAbsent(id)
-	return s.setStatusWithReason(ctx, id, target, endReason)
+	if m.Status == consts.MeetingStatusRunning || m.Status == consts.MeetingStatusStarting ||
+		(m.Status == consts.MeetingStatusScheduled && status == consts.MeetingStatusEnded && stoppedAt > 0) {
+		s.ClearHostAbsent(id)
+		if err := s.writeStatus(ctx, id, status, reason, stoppedAt); err != nil {
+			return err
+		}
+	}
+	// 确切的媒体停止事件可能晚于一次只带终态的通知。
+	if status == consts.MeetingStatusEnded && stoppedAt > 0 && m.EndedAt == nil {
+		res, err := dao.MeetingAppointment.Ctx(ctx).Where(do.MeetingAppointment{Id: id, Status: status}).
+			WhereNull("ENDED_AT").Data(do.MeetingAppointment{EndedAt: gtime.NewFromTimeStamp(stoppedAt)}).Update()
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n > 0 {
+			clearScheduleCache()
+		}
+	}
+	return nil
+}
+
+// 部分入会响应只报告终态。向 Ocean 按房间号查询，并校验房间 ID，避免复用号码串场。
+func (s *MeetingService) lookupStoppedAt(ctx context.Context, m *entity.MeetingAppointment) int64 {
+	if s.adapter == nil || s.thirdPartyToken == nil || s.adapter.IsSinosatV1(ctx) || m.ThirdPartyMeetingNumber == "" || m.ThirdPartyMeetingId == "" {
+		return 0
+	}
+	token, err := s.thirdPartyToken(ctx, m.CreatorId)
+	if err != nil {
+		return 0
+	}
+	page, err := s.adapter.GetMeetingPage(ctx, token, thirdparty.MeetingQuery{
+		Status: []string{consts.MeetingStatusEnded}, Q: m.ThirdPartyMeetingNumber, Detail: "summary", Limit: 20,
+	})
+	if err != nil {
+		return 0
+	}
+	for _, room := range page.Meetings {
+		if room.MeetingId == m.ThirdPartyMeetingId && room.MeetingNumber == m.ThirdPartyMeetingNumber && room.Status == consts.MeetingStatusEnded {
+			return room.StoppedAt
+		}
+	}
+	return 0
 }
 
 // staleAppointment 核对"僵尸会议"只用到这几个字段。
@@ -723,11 +772,11 @@ func (s *MeetingService) ReconcileStaleRunning(ctx context.Context) int {
 			if live != nil && live[row.ThirdPartyMeetingNumber] {
 				continue // 三方说它还在跑，本地不动
 			}
-			status, known := s.upstreamEndStatus(ctx, row)
-			if !known {
+			status, stoppedAt := s.upstreamEndStatus(ctx, row)
+			if status == "" {
 				continue
 			}
-			if err := s.SyncUpstreamStatus(ctx, row.Id, status); err != nil {
+			if err := s.SyncUpstreamStatus(ctx, row.Id, status, stoppedAt); err != nil {
 				glog.Warningf(ctx, "核对回写会议 %d 终态失败: %v", row.Id, err)
 				continue
 			}
@@ -765,34 +814,34 @@ func (s *MeetingService) upstreamRunningNumbers(ctx context.Context, token strin
 
 // upstreamEndStatus 问三方这场会现在到底是什么态，只有拿到"已经没了"这一类事实才回写。
 // 会议号在三方已经查不到同样是"没了"的事实，按 ended 处理；拿不到答案就返回 false，不猜。
-func (s *MeetingService) upstreamEndStatus(ctx context.Context, row *staleAppointment) (string, bool) {
+func (s *MeetingService) upstreamEndStatus(ctx context.Context, row *staleAppointment) (string, int64) {
 	if row.ThirdPartyMeetingNumber == "" {
-		return "", false
+		return "", 0
 	}
 	token, err := s.thirdPartyToken(ctx, row.CreatorId)
 	if err != nil {
-		return "", false
+		return "", 0
 	}
 	info, err := s.adapter.GetMeetingByNumber(ctx, token, row.ThirdPartyMeetingNumber)
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, thirdparty.ErrEmptyRoomEnded) {
-			return consts.MeetingEndReasonEmpty, true
+			return consts.MeetingEndReasonEmpty, 0
 		}
 		if strings.Contains(msg, "meeting_ended") || strings.Contains(msg, "not_found") || strings.Contains(msg, "404") {
-			return "ended", true
+			return "ended", 0
 		}
-		return "", false
+		return "", 0
 	}
 	switch info.Status {
 	case "ended", "finished", "closed":
-		return "ended", true
+		return "ended", info.StoppedAt
 	case "cancelled":
-		return "cancelled", true
+		return "cancelled", 0
 	case "failed":
-		return "failed", true
+		return "failed", 0
 	}
-	return "", false
+	return "", 0
 }
 
 // CanManage 谁能改/取消这场会（第 6 项：只有主持人）。

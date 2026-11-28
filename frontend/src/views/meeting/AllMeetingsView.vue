@@ -68,8 +68,8 @@
             class="am-row"
           >
             <div class="am-row-time">
-              <span class="am-time-start">{{ clock(m.startTime) }}</span>
-              <span class="am-time-end">— {{ endTime(m) }}</span>
+              <span class="am-time-start">{{ clock(m.startedAt || m.startTime) }}</span>
+              <span class="am-time-end">— {{ formatTime(meetingEndIso(m)) || "--:--" }}</span>
             </div>
             <div class="am-row-info">
               <div class="am-row-title-line">
@@ -213,7 +213,7 @@ import {
 } from "@/api/meeting";
 import { useMeetingStore } from "@/store/meeting";
 import { getDict, dictLabelSync, dictTagTypeSync, DICT } from "@/api/dict";
-import { formatTime } from "@/utils/time";
+import { formatTime, meetingEndIso } from "@/utils/time";
 import { copyMeetingInvite, preJoinPath } from "@/utils/joinFlow";
 import { formatMeetingNo } from "@/utils/meetingNo";
 
@@ -275,12 +275,6 @@ function groupLabel(iso: string) {
 // 原型的时间列两行：起始 HH:mm（18/Bold）+「— 结束 HH:mm」（13/Regular）。格式化只走 utils/time。
 function clock(iso: string) {
   return isNaN(new Date(iso).getTime()) ? "--:--" : formatTime(iso);
-}
-
-function endTime(m: MeetingVo) {
-  const s = new Date(m.startTime).getTime();
-  if (isNaN(s)) return "--:--";
-  return formatTime(new Date(s + m.durationMinutes * 60000).toISOString());
 }
 
 function isSelfIn(m: MeetingVo) {

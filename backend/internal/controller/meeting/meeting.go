@@ -226,6 +226,9 @@ func (c *Controller) detailFromUpstream(r *ghttp.Request, roomKey int64) {
 		Status:          info.Status,
 		IsHost:          cu.Account != "" && info.HostUsername == cu.Account,
 	}
+	if info.Status == consts.MeetingStatusEnded && info.StoppedAt > 0 {
+		vo.EndedAt = formatTime(gtime.NewFromTimeStamp(info.StoppedAt))
+	}
 	if ms := info.StartedAtMs(); ms > 0 {
 		started := gtime.NewFromTimeStamp(ms / 1000)
 		vo.StartTime = formatTime(started)
@@ -403,12 +406,12 @@ func (c *Controller) Precheck(r *ghttp.Request) {
 		if local != nil {
 			switch {
 			case errors.Is(err, thirdparty.ErrEmptyRoomEnded):
-				_ = c.meetingSvc.SyncUpstreamStatus(ctx, local.Id, consts.MeetingEndReasonEmpty)
+				_ = c.meetingSvc.SyncUpstreamStatus(ctx, local.Id, consts.MeetingEndReasonEmpty, 0)
 			case strings.Contains(msg, "meeting_ended"),
 				strings.Contains(msg, "meeting_not_found"):
-				_ = c.meetingSvc.SyncUpstreamStatus(ctx, local.Id, "ended")
+				_ = c.meetingSvc.SyncUpstreamStatus(ctx, local.Id, "ended", 0)
 			case strings.Contains(msg, "cancelled"):
-				_ = c.meetingSvc.SyncUpstreamStatus(ctx, local.Id, "cancelled")
+				_ = c.meetingSvc.SyncUpstreamStatus(ctx, local.Id, "cancelled", 0)
 			}
 		}
 		response.Ok(r, v1.MeetingPrecheckRes{Joinable: false, Message: joinUserMessage(ctx, err)})
@@ -418,7 +421,7 @@ func (c *Controller) Precheck(r *ghttp.Request) {
 	switch info.Status {
 	case "ended", "finished", "closed", "cancelled", "failed":
 		if local != nil {
-			_ = c.meetingSvc.SyncUpstreamStatus(ctx, local.Id, info.Status)
+			_ = c.meetingSvc.SyncUpstreamStatus(ctx, local.Id, info.Status, info.StoppedAt)
 		}
 		response.Ok(r, v1.MeetingPrecheckRes{Joinable: false, Message: "会议已结束"})
 		return
@@ -562,7 +565,7 @@ func (c *Controller) Join(r *ghttp.Request) {
 	if err != nil {
 		// 三方已自行结束会议时，顺手把本地状态改过来，别让首页一直挂"进行中"。
 		if local != nil && strings.Contains(err.Error(), "meeting_ended") {
-			if syncErr := c.meetingSvc.SyncUpstreamStatus(r.Context(), local.Id, "ended"); syncErr != nil {
+			if syncErr := c.meetingSvc.SyncUpstreamStatus(r.Context(), local.Id, "ended", 0); syncErr != nil {
 				glog.Warningf(r.Context(), "入会被拒后回写会议 %d 终态失败: %v", local.Id, syncErr)
 			}
 		}
@@ -719,7 +722,7 @@ func (c *Controller) End(r *ghttp.Request) {
 	}
 	// 上游已经把会结束，本地必须同时落终态：否则列表里这场会永远挂着"进行中"，
 	// 只有还有人留在会中拉状态时才会被顺带回写（第 13 项）。
-	if err := c.meetingSvc.SyncUpstreamStatusWithReason(r.Context(), req.MeetingId, "ended", consts.MeetingEndReasonNormal); err != nil {
+	if err := c.meetingSvc.ConfirmHostEnd(r.Context(), req.MeetingId); err != nil {
 		glog.Warningf(r.Context(), "结束会议后回写 %d 终态失败: %v", req.MeetingId, err)
 	}
 	response.OkWithMessage(r, "会议已结束")

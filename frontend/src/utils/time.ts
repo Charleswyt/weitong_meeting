@@ -71,6 +71,13 @@ export function dashDateTime(value?: string | null): string {
   return p ? `${p.date} ${p.hh}:${p.mm}` : ''
 }
 
+export function meetingEndIso(m: { status: string; endedAt?: string; startTime: string; durationMinutes: number }, start = m.startTime): string {
+  if (m.status === 'ended') return m.endedAt || ''
+  if (m.status === 'cancelled' || m.status === 'failed') return ''
+  const begin = Date.parse(start)
+  return Number.isFinite(begin) ? new Date(begin + m.durationMinutes * 60_000).toISOString() : ''
+}
+
 export function formatDate(isoString?: string | null): string {
   if (!isoString) return ''
   const d = new Date(isoString)

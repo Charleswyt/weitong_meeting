@@ -1,27 +1,9 @@
 import { del, get, post, put } from '@/utils/request'
 
-export interface ContactVo {
-  userId: number
-  username: string
-  displayName: string
-  avatar: string
-  /** 脱敏后的邮箱，如 zh***@126.com */
-  email: string
-  /** 脱敏后的手机号 */
-  mobile: string
-  hasEmail: boolean
-  accountType: string
-  remark: string
-  addedAt: string
-  isContact: boolean
-}
+import type { components } from '@/types/api.gen'
 
-export interface ContactInviteResult {
-  invited: number
-  emailQueued: number
-  noEmail: string[]
-  skipped: number
-}
+export type ContactVo = components['schemas']['ContactVo']
+export type ContactInviteResult = components['schemas']['ContactInviteResult']
 
 export function listContacts() {
   return get<ContactVo[]>('/api/v1/contacts/')

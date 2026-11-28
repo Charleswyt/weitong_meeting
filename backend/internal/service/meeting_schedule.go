@@ -69,7 +69,7 @@ func (it ScheduleItem) Status() string {
 		return it.Local.Status
 	}
 	if it.Local != nil && it.Local.Status == consts.MeetingStatusScheduled &&
-		it.Upstream.ActiveParticipantCount == 0 && it.Upstream.ParticipantCount == 0 {
+		!IsTerminalStatus(it.Upstream.Status) && it.Upstream.ActiveParticipantCount == 0 && it.Upstream.ParticipantCount == 0 {
 		return consts.MeetingStatusScheduled
 	}
 	if it.Upstream.Status != "" {
@@ -91,6 +91,19 @@ func (it ScheduleItem) StartAt() int64 {
 		return it.Upstream.StartAt
 	}
 	return 0
+}
+
+func (it ScheduleItem) EndedAt() *gtime.Time {
+	if it.Status() != consts.MeetingStatusEnded {
+		return nil
+	}
+	if it.Local != nil && it.Local.EndedAt != nil {
+		return it.Local.EndedAt
+	}
+	if it.Upstream.StoppedAt > 0 && (it.Local == nil || it.Local.ThirdPartyMeetingId == it.Upstream.MeetingId) {
+		return gtime.NewFromTimeStamp(it.Upstream.StoppedAt)
+	}
+	return nil
 }
 
 func (it ScheduleItem) DurationMin() int {
@@ -232,6 +245,12 @@ func (s *MeetingService) ScheduleBoard(ctx context.Context, userId int64, accoun
 		// （我建的或受邀的，走下面的 locals 分支也一样出得来，但三方这行字段更全，优先用它）。
 		if account != "" && !iHosted && !iAttended && local == nil {
 			continue
+		}
+		if local != nil && local.EndedAt == nil && m.Status == consts.MeetingStatusEnded && m.StoppedAt > 0 &&
+			local.ThirdPartyMeetingId == m.MeetingId && (!IsTerminalStatus(local.Status) || local.Status == consts.MeetingStatusEnded) {
+			if err := s.SyncUpstreamStatus(ctx, local.Id, m.Status, m.StoppedAt); err != nil {
+				glog.Warningf(ctx, "同步会议 %d 的媒体结束时间失败: %v", local.Id, err)
+			}
 		}
 		if local != nil {
 			matched[local.Id] = true

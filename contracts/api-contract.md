@@ -251,7 +251,9 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
 
 ### 6.2 `/api/v1/users`
 
-〔变更〕`sys_contact` 已废弃删除，人员主数据统一由 `sys_user` 承载；通讯录页随之移除。
+人员资料由 `sys_user` 承载。私人通讯录的添加关系、备注和添加时间保存在 `user_contact`，同一联系人可在不同账号下使用不同备注。
+
+通讯录使用业务登录的 Bearer 令牌。查询列表、搜索账号、添加、修改备注、移除、邀请入会的路径与字段见 OpenAPI 的 `/contacts/`、`/contacts/search`、`/contacts/{userId}/remark`、`/contacts/{userId}` 和 `/contacts/invite`。邮箱和手机号在列表及搜索结果中均脱敏。
 
 > 端点清单（线格式明细见 `api.openapi.yaml`，本节只列路径与业务语义）：
 - `GET /users`
@@ -276,6 +278,9 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
 > 端点清单（线格式明细见 `api.openapi.yaml`，本节只列路径与业务语义）：
 - `GET /list`
 - `GET /today / /stats / /:id`
+
+列表、今日和详情共用的 `MeetingVo.endedAt` 表示实际结束时刻，采用带时区的 ISO 8601。已结束但没有原始停止记录的历史会议、待开始、进行中、取消及失败的会议均省略此字段。
+
 - `POST /schedule`
 - `POST /quick-start`
 - `POST /:id/start / /:id/stop`

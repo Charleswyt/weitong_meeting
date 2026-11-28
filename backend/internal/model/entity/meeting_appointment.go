@@ -16,6 +16,7 @@ type MeetingAppointment struct {
 	ThirdPartyMeetingId     string      `json:"tHIRDPARTYMEETINGID"   orm:"THIRD_PARTY_MEETING_ID"   `     // 三方返回的会议 id，回填即代表同步成功
 	ThirdPartyMeetingNumber string      `json:"tHIRDPARTYMEETINGNUMBER" orm:"THIRD_PARTY_MEETING_NUMBER" ` // 三方生成的 8 位会议号，入会/订阅以它为准
 	StartedAt               *gtime.Time `json:"sTARTEDAT"             orm:"STARTED_AT"               `     // 三方实测开会时刻，会中时长起点
+	EndedAt                 *gtime.Time `json:"eNDEDAT"             orm:"ENDED_AT"               `         // 实际结束时间
 	CreatorId               int64       `json:"cREATORID"             orm:"CREATOR_ID"               `     // 预约人，逻辑引用 sys_user.id
 	HostThirdPartyAccount   string      `json:"hOSTTHIRDPARTYACCOUNT" orm:"HOST_THIRD_PARTY_ACCOUNT" `     // 主持人三方账号，登录用户映射的 third_party_account 自动填入
 	StartTime               *gtime.Time `json:"sTARTTIME"             orm:"START_TIME"               `     // 开始时间

@@ -13,13 +13,12 @@
 新库有三步，顺序**不可颠倒**（第一步的口令列是空占位）：
 
 ```bash
-go run . migrate -script=manifest/sql/sqlite_create.sql      # 10 张表 + 字典与业务种子
+go run . migrate -script=manifest/sql/sqlite_create.sql      # 建表 + 字典与业务种子
 go run . migrate -script=manifest/sql/seed-credentials.sql   # 灌真实口令（该文件 gitignore，绝不入库）
 go run . hash-passwords                                      # 把本地口令换成 PBKDF2 哈希（幂等）
 ```
 
-1. **`sqlite_create.sql` 是唯一入口脚本**，2026-09-29 起新库跑完它就是完整的：10 张表 + 字典与业务种子，
-   16 条语句。它用 `CREATE TABLE IF NOT EXISTS` + `INSERT OR IGNORE` + **显式主键**，所以
+1. **`sqlite_create.sql` 是唯一入口脚本**，2026-09-29 起新库跑完它就是完整的，包含业务表、字典与种子记录。它用 `CREATE TABLE IF NOT EXISTS` + `INSERT OR IGNORE` + **显式主键**，所以
    **可重复执行、不毁数据、也不会把字典行插两遍**。
    达梦时代"create.sql 停在它写就的那天、之后新增的表/列只在 `alter_*.sql` 里，所以新库得按日期顺序
    把 `alter_*.sql` 全跑一遍"那个负担**已经没了** —— 别再照那个流程走。

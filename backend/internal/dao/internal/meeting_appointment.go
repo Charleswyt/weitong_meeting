@@ -27,6 +27,7 @@ type MeetingAppointmentColumns struct {
 	ThirdPartyMeetingId     string // 三方返回的会议 id，回填即代表同步成功
 	ThirdPartyMeetingNumber string // 三方生成的 8 位会议号，入会/订阅以它为准
 	StartedAt               string // 三方实测开会时刻，会中时长起点
+	EndedAt                 string // 实际结束时间
 	CreatorId               string // 预约人，逻辑引用 sys_user.id
 	HostThirdPartyAccount   string // 主持人三方账号，登录用户映射的 third_party_account 自动填入
 	StartTime               string // 开始时间
@@ -53,6 +54,7 @@ var meetingAppointmentColumns = MeetingAppointmentColumns{
 	ThirdPartyMeetingId:     "THIRD_PARTY_MEETING_ID",
 	ThirdPartyMeetingNumber: "THIRD_PARTY_MEETING_NUMBER",
 	StartedAt:               "STARTED_AT",
+	EndedAt:                 "ENDED_AT",
 	CreatorId:               "CREATOR_ID",
 	HostThirdPartyAccount:   "HOST_THIRD_PARTY_ACCOUNT",
 	StartTime:               "START_TIME",

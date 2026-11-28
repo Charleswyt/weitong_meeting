@@ -459,7 +459,7 @@ func (c *Controller) buildState(r *ghttp.Request, meetingId int64) (*model.Meeti
 	room.StoreState(resp, userId)
 	c.registry.BindPublicationIds(meetingId, resp.Publications)
 	// 三方可能已自行结束会议（时长耗尽），这里顺手把终态回写本地。
-	if err := c.meetingSvc.SyncUpstreamStatus(r.Context(), meetingId, resp.Meeting.Status); err != nil {
+	if err := c.meetingSvc.SyncUpstreamStatus(r.Context(), meetingId, resp.Meeting.Status, resp.Meeting.StoppedAt); err != nil {
 		glog.Warningf(r.Context(), "回写会议 %d 终态失败: %v", meetingId, err)
 	}
 	vo := service.BuildMeetingStateVo(meetingId, resp, room, c.roster(r.Context(), meetingId))

@@ -116,7 +116,9 @@ function buildOverviewFromRows(
 
   for (const m of rows) {
     if (m.status === 'cancelled' || m.status === 'failed') continue
-    const startMs = m.startTime ? new Date(m.startTime).getTime() : NaN
+    const ended = m.status === 'ended'
+    const endMs = ended && m.endedAt ? Date.parse(m.endedAt) : NaN
+    const startMs = Date.parse(Number.isFinite(endMs) && m.startedAt ? m.startedAt : m.startTime)
     if (winStart > 0 && (!Number.isFinite(startMs) || startMs < winStart || startMs > winEnd)) {
       continue
     }
@@ -131,7 +133,8 @@ function buildOverviewFromRows(
     else if (form === 'offline') offline++
     else online++
 
-    const durSec = Math.max(0, Math.round(Number(m.durationMinutes) || 0)) * 60
+    const durSec = endMs >= startMs ? Math.floor((endMs - startMs) / 1000)
+      : Math.max(0, Math.round(Number(m.durationMinutes) || 0)) * 60
     totalSeconds += durSec
     if (m.isHost) hostedSeconds += durSec
     else participatedSeconds += durSec
@@ -166,7 +169,7 @@ function buildOverviewFromRows(
         hostName,
         meetingNo: m.meetingNo || '',
         startTime: fmtDateTime(startMs),
-        endTime: fmtHM(startMs + durSec * 1000),
+        endTime: ended ? (Number.isFinite(endMs) ? fmtHM(endMs) : '') : fmtHM(startMs + durSec * 1000),
         durationSeconds: durSec,
       }
       if (startMs < earliestMs) {

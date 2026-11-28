@@ -138,7 +138,7 @@ import MeetingDetailDialog from '@/components/dialogs/MeetingDetailDialog.vue'
 import { getMeetingList, getMeetingStats, cancelMeeting, stopMeeting, precheckMeeting, endReasonLabel, type MeetingVo } from '@/api/meeting'
 import { useMeetingStore } from '@/store/meeting'
 import { getDict, dictLabelSync, dictTagTypeSync, DICT } from '@/api/dict'
-import { formatDate, formatTime } from '@/utils/time'
+import { meetingEndIso, formatDate, formatTime } from '@/utils/time'
 import { copyMeetingInvite, preJoinPath } from '@/utils/joinFlow'
 import { startQuickMeeting } from '@/utils/startMeeting'
 
@@ -203,20 +203,15 @@ function isSelfIn(m: MeetingVo) {
   return meetingStore.inMeeting && String(meetingStore.meetingNo) === String(m.meetingNo)
 }
 
-function endTimeIso(m: MeetingVo) {
-  const s = new Date(m.startTime).getTime()
-  return isNaN(s) ? '' : new Date(s + m.durationMinutes * 60000).toISOString()
-}
-
 // 时间显示只走 utils/time 的既有函数，不再自己拼 HH:mm。
 function timeRange(m: MeetingVo) {
   if (!m.startTime || isNaN(new Date(m.startTime).getTime())) return ''
-  return `${formatDate(m.startTime)} ${formatTime(m.startTime)} - ${formatTime(endTimeIso(m))}`
+  return `${formatDate(m.startTime)} ${formatTime(m.startedAt || m.startTime)} - ${formatTime(meetingEndIso(m)) || '--:--'}`
 }
 
 function clockRange(m: MeetingVo) {
   if (!m.startTime || isNaN(new Date(m.startTime).getTime())) return ''
-  return `${formatTime(m.startTime)} - ${formatTime(endTimeIso(m))}`
+  return `${formatTime(m.startedAt || m.startTime)} - ${formatTime(meetingEndIso(m)) || '--:--'}`
 }
 
 const now = new Date()

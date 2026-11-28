@@ -18,6 +18,7 @@ type MeetingAppointment struct {
 	ThirdPartyMeetingId     any         // 三方返回的会议 id，回填即代表同步成功
 	ThirdPartyMeetingNumber any         // 三方生成的 8 位会议号，入会/订阅以它为准
 	StartedAt               any         // 三方实测开会时刻，会中时长起点
+	EndedAt                 any         // 实际结束时间
 	CreatorId               any         // 预约人，逻辑引用 sys_user.id
 	HostThirdPartyAccount   any         // 主持人三方账号，登录用户映射的 third_party_account 自动填入
 	StartTime               *gtime.Time // 开始时间

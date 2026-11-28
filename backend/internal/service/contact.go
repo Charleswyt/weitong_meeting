@@ -187,19 +187,24 @@ func (s *ContactService) AddContact(ctx context.Context, ownerId, contactId int6
 	if n == 0 {
 		return errs.Bizf("该用户不存在或已停用")
 	}
-	total, err := g.DB().Model("user_contact").Ctx(ctx).Where("OWNER_ID", ownerId).Count()
-	if err != nil {
-		return fmt.Errorf("查询通讯录失败: %w", err)
-	}
-	if total >= maxContactsPerUser {
-		return errs.Bizf("通讯录最多 %d 人", maxContactsPerUser)
-	}
-	_, err = g.DB().Exec(ctx,
-		`INSERT INTO user_contact (OWNER_ID, CONTACT_ID, REMARK, CREATED_AT) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(OWNER_ID, CONTACT_ID) DO UPDATE SET REMARK = excluded.REMARK`,
-		ownerId, contactId, remark, time.Now().Format("2006-01-02 15:04:05"))
+	// SQLite 在同一条写语句内检查容量，满员时仍允许更新已有备注。
+	res, err := g.DB().Exec(ctx,
+		`INSERT INTO user_contact (OWNER_ID, CONTACT_ID, REMARK, CREATED_AT)
+   SELECT ?, ?, ?, ?
+   WHERE EXISTS (SELECT 1 FROM user_contact WHERE OWNER_ID = ? AND CONTACT_ID = ?)
+      OR (SELECT COUNT(*) FROM user_contact WHERE OWNER_ID = ?) < ?
+   ON CONFLICT(OWNER_ID, CONTACT_ID) DO UPDATE SET REMARK = excluded.REMARK`,
+		ownerId, contactId, remark, time.Now().Format("2006-01-02 15:04:05"),
+		ownerId, contactId, ownerId, maxContactsPerUser)
 	if err != nil {
 		return fmt.Errorf("添加好友失败: %w", err)
+	}
+	nAdded, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if nAdded == 0 {
+		return errs.Bizf("通讯录最多 %d 人", maxContactsPerUser)
 	}
 	return nil
 }

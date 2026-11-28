@@ -269,6 +269,16 @@
       "value": "null",
       "type": "string",
       "description": "首次为 null。下一段填主持人状态 lastCaptureId 的 JSON 字符串值（含双引号）。"
+    },
+    {
+      "key": "contactUserId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "contactKeyword",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -8388,6 +8398,248 @@
               "body": "{\n  \"sampledAt\": 1795600000.0,\n  \"rooms\": [\n    {\n      \"meetingNumber\": \"1234567890\",\n      \"members\": 2,\n      \"publications\": 1,\n      \"names\": [\n        \"主持人\",\n        \"参会人\"\n      ]\n    }\n  ],\n  \"members\": 2,\n  \"idle\": false,\n  \"maintenance\": false\n}"
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "08 私人通讯录与会议历史",
+      "item": [
+        {
+          "name": "我的通讯录",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/contacts/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "contacts",
+                ""
+              ]
+            },
+            "description": "返回本人通讯录，邮箱与手机号脱敏。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ]
+          }
+        },
+        {
+          "name": "搜索可添加的账号",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/contacts/search?keyword={{contactKeyword}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "contacts",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "keyword",
+                  "value": "{{contactKeyword}}"
+                }
+              ]
+            },
+            "description": "填入要查的用户名、显示名或完整邮箱、手机号。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ]
+          }
+        },
+        {
+          "name": "添加联系人",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/contacts/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "contacts",
+                ""
+              ]
+            },
+            "description": "将搜索结果的 userId 填入 contactUserId。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\": {{contactUserId}}, \"remark\": \"会议联络人\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "编辑联系人备注",
+          "request": {
+            "method": "PUT",
+            "url": {
+              "raw": "{{baseUrl}}/contacts/{{contactUserId}}/remark",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "contacts",
+                "{{contactUserId}}",
+                "remark"
+              ]
+            },
+            "description": "只影响当前账号。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"remark\":\"项目联络人\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "邀请联系人参会",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/contacts/invite",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "contacts",
+                "invite"
+              ]
+            },
+            "description": "返回受邀数、已排队邮件数和跳过数。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"meetingId\": {{webMeetingId}}, \"userIds\": [{{contactUserId}}]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "移除本人联系人",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/contacts/{{contactUserId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "contacts",
+                "{{contactUserId}}"
+              ]
+            },
+            "description": "只移除当前账号的联系人关系。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ]
+          }
+        },
+        {
+          "name": "查看实际结束时间",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/meetings/{{webMeetingId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "meetings",
+                "{{webMeetingId}}"
+              ]
+            },
+            "description": "data.endedAt 为实际结束时刻，含时区。未结束或缺少可靠历史记录时省略。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ]
+          }
         }
       ]
     }

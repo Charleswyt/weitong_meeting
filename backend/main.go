@@ -13,9 +13,10 @@ import (
 // 子命令直跑表：这些命令不进 HTTP 服务，跑完就退出，给容器初始化用。
 // 加一条命令只改这张表，不要再往 main 里堆 if。
 var subcommands = map[string]*gcmd.Command{
-	"migrate":        &cmd.Migrate,
-	"hash-passwords": &cmd.HashPasswords,
-	"db-init":        &cmd.DbInit,
+	"migrate":             &cmd.Migrate,
+	"hash-passwords":      &cmd.HashPasswords,
+	"db-init":             &cmd.DbInit,
+	"db-upgrade-meetings": &cmd.UpgradeMeetingSchema,
 }
 
 func main() {
@@ -28,6 +29,8 @@ func main() {
 			return
 		}
 	}
-	cmd.Main.Func(context.Background(), nil)
+	if err := cmd.Main.Func(context.Background(), nil); err != nil {
+		println("conference backend:", err.Error())
+		os.Exit(1)
+	}
 }
-

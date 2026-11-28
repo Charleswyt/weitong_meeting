@@ -23,6 +23,7 @@ import (
 	"cloud-conference-backend/internal/controller/user"
 	"cloud-conference-backend/internal/email"
 	"cloud-conference-backend/internal/middleware"
+	"cloud-conference-backend/internal/migrations"
 	"cloud-conference-backend/internal/observability"
 	"cloud-conference-backend/internal/service"
 	"cloud-conference-backend/internal/service/thirdparty"
@@ -72,6 +73,9 @@ var Main = gcmd.Command{
 					glog.Infof(ctx, "开会人退出超 5 分钟，自动结束 %d 场会议", n)
 				}
 			}
+		}
+		if err := migrations.UpgradeMeetingSchema(ctx, g.DB()); err != nil {
+			return err
 		}
 		ensureMeetingLaunchKindColumn(ctx)
 		ensureMeetingEndReasonColumn(ctx)

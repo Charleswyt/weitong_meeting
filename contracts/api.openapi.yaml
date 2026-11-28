@@ -135,6 +135,30 @@ components:
           description: omitempty（auth.go:21）；只允许本域中文（§5.1:169）
           x-source: auth.go:21
 
+    ContactVo:
+      type: object
+      required: [userId, username, displayName, avatar, email, mobile, hasEmail, accountType, remark, addedAt, isContact]
+      properties:
+        userId: {type: integer, format: int64}
+        username: {type: string}
+        displayName: {type: string}
+        avatar: {type: string}
+        email: {type: string, description: 脱敏邮箱}
+        mobile: {type: string, description: 脱敏手机号}
+        hasEmail: {type: boolean}
+        accountType: {type: string}
+        remark: {type: string}
+        addedAt: {type: string}
+        isContact: {type: boolean}
+    ContactInviteResult:
+      type: object
+      required: [invited, emailQueued, noEmail, skipped]
+      properties:
+        invited: {type: integer}
+        emailQueued: {type: integer}
+        noEmail: {type: array, items: {type: string}}
+        skipped: {type: integer}
+
     UserVo:
       type: object
       description: >-
@@ -188,11 +212,12 @@ components:
       description: >-
         本域会议记录（日程/详情/预约/修改/快速会议出口共用同一形状；
         装配见 controller/meeting/meeting.go:1561-1642 scheduleToVo / meetingToVo）。
-        全部字段无 omitempty → 恒出现。thirdPartyMeetingId 文档 §6.3:309 声称已删除，运行时仍在（DERIVATION A2）。
+        可选字段按实际记录返回。thirdPartyMeetingId 文档 §6.3:309 声称已删除，运行时仍在（DERIVATION A2）。
       x-source: backend/api/v1/meeting.go:288-313
       required: [id, title, meetingNo, thirdPartyMeetingId, startTime, startedAt, durationMinutes, status, managed, localStatus, cloudRecord, muteOnJoin, cameraOffOnJoin, allowWaiting, hostName, isHost, creatorId, creatorName, creatorPositionName, createdAt, kind, participantCount, recordingState, hasMinutes]
       properties:
         hasPassword: { type: boolean, description: 已开启入会密码 }
+        endedAt: { type: string, format: date-time, description: 实际结束时刻（含时区）。未结束或无可靠历史记录时省略。 }
         endReason: { type: string, description: 正常结束 normal，连续空房满 5 分钟 empty_timeout，历史异常结束 abnormal_exit }
         id: { type: integer, format: int64, description: 我方会话键，外部会议不是主键（§6.3:256-258）, x-source: meeting.go:289 }
         title: { type: string, x-source: meeting.go:290 }
@@ -835,6 +860,20 @@ components:
 
   # 真状态码错误体，供流式/字节端点复用（reason 由状态码一处导出，§1:55-68 / response.go:93-124）
   responses:
+    ContactList:
+      description: 本人可见的联系人
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/Envelope'}
+              - properties:
+                  data: {type: array, items: {$ref: '#/components/schemas/ContactVo'}}
+    ContactUpdated:
+      description: 操作结果由 code 和 msg 返回
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Envelope'}
     StreamError:
       description: 流式/字节端点失败——真非 2xx + {code,msg,reason}（response.FailStream，response.go:93-101）
       content:
@@ -1086,6 +1125,79 @@ paths:
                   - type: object
                     properties:
                       data: { $ref: '#/components/schemas/LoginData' }
+
+  /contacts/:
+    get:
+      summary: 列出本人的通讯录
+      responses:
+        '200': {$ref: '#/components/responses/ContactList'}
+    post:
+      summary: 添加联系人，同一联系人可更新备注
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: {type: integer, format: int64, minimum: 1}
+                remark: {type: string, maxLength: 32}
+      responses:
+        '200': {$ref: '#/components/responses/ContactUpdated'}
+  /contacts/search:
+    get:
+      summary: 搜索可添加的用户
+      parameters:
+        - {in: query, name: keyword, schema: {type: string, maxLength: 64}}
+      responses:
+        '200': {$ref: '#/components/responses/ContactList'}
+  /contacts/{userId}/remark:
+    put:
+      summary: 修改本人的联系人备注
+      parameters:
+        - {in: path, name: userId, required: true, schema: {type: integer, format: int64}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remark: {type: string, maxLength: 32}
+      responses:
+        '200': {$ref: '#/components/responses/ContactUpdated'}
+  /contacts/{userId}:
+    delete:
+      summary: 从本人通讯录移除
+      parameters:
+        - {in: path, name: userId, required: true, schema: {type: integer, format: int64}}
+      responses:
+        '200': {$ref: '#/components/responses/ContactUpdated'}
+  /contacts/invite:
+    post:
+      summary: 邀请本人通讯录中的联系人参加有权访问的会议
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [meetingId, userIds]
+              properties:
+                meetingId: {type: integer, format: int64}
+                userIds: {type: array, minItems: 1, maxItems: 50, items: {type: integer, format: int64}}
+                joinUrl: {type: string}
+      responses:
+        '200':
+          description: 邀请结果和排队的邮件数
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Envelope'}
+                  - properties:
+                      data: {$ref: '#/components/schemas/ContactInviteResult'}
 
   /users/me/display-name:
     put:

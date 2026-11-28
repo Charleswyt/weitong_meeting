@@ -103,6 +103,7 @@ func (c *Controller) scheduleToVo(ctx context.Context, it service.ScheduleItem, 
 	if at := it.StartAt(); at > 0 {
 		vo.StartTime = formatTime(gtime.NewFromTimeStamp(at))
 	}
+	vo.EndedAt = formatTime(it.EndedAt())
 	if at := it.CreatedAt(); at > 0 {
 		vo.CreatedAt = formatTime(gtime.NewFromTimeStamp(at))
 	}
@@ -116,9 +117,6 @@ func (c *Controller) scheduleToVo(ctx context.Context, it service.ScheduleItem, 
 		vo.CreatorId = m.CreatorId
 		if m.StartedAt != nil {
 			vo.StartedAt = formatTime(m.StartedAt)
-		}
-		if m.Status == consts.MeetingStatusEnded && m.UpdatedAt != nil {
-			vo.EndedAt = formatTime(m.UpdatedAt)
 		}
 		if b, ok := brief[m.CreatorId]; ok {
 			vo.CreatorName = b.DisplayName
@@ -191,8 +189,8 @@ func (c *Controller) meetingToVo(ctx context.Context, m *entity.MeetingAppointme
 	if m.StartedAt != nil {
 		vo.StartedAt = formatTime(m.StartedAt)
 	}
-	if m.Status == consts.MeetingStatusEnded && m.UpdatedAt != nil {
-		vo.EndedAt = formatTime(m.UpdatedAt)
+	if m.Status == consts.MeetingStatusEnded {
+		vo.EndedAt = formatTime(m.EndedAt)
 	}
 	if m.CreatedAt != nil {
 		vo.CreatedAt = formatTime(m.CreatedAt)

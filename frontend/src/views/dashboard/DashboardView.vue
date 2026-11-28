@@ -511,6 +511,7 @@ import { getRecordingList } from "@/api/recording";
 import { getDict, dictLabelSync, DICT } from "@/api/dict";
 import { useMeetingStore } from "@/store/meeting";
 import {
+  meetingEndIso,
   businessClock,
   businessDayKey,
   businessWeekdayLabel,
@@ -649,10 +650,7 @@ function isBriefTempMeeting(m: MeetingVo): boolean {
   if (m.status !== "ended") return false;
   if (m.kind === "scheduled") return false;
   const started = m.startedAt ? new Date(m.startedAt).getTime() : NaN;
-  const endedRaw =
-    (m as MeetingVo & { endedAt?: string; updatedAt?: string }).endedAt ||
-    (m as MeetingVo & { updatedAt?: string }).updatedAt;
-  const ended = endedRaw ? new Date(endedRaw).getTime() : NaN;
+  const ended = m.endedAt ? Date.parse(m.endedAt) : NaN;
   if (
     !isNaN(started) &&
     !isNaN(ended) &&
@@ -702,18 +700,7 @@ function timeOf(iso?: string) {
   return iso ? businessClock(iso) : "";
 }
 function endTimeOf(m: MeetingVo) {
-  const ext = m as MeetingVo & { endedAt?: string };
-  const startIso = m.startedAt || m.startTime;
-  const startDate = new Date(startIso);
-  if (m.status === "ended" && ext.endedAt) {
-    const endDate = new Date(ext.endedAt);
-    if (!isNaN(endDate.getTime()) && (isNaN(startDate.getTime()) || endDate.getTime() >= startDate.getTime())) {
-      return businessClock(endDate);
-    }
-  }
-  if (isNaN(startDate.getTime())) return "";
-  startDate.setMinutes(startDate.getMinutes() + (m.durationMinutes || 0));
-  return businessClock(startDate);
+  return timeOf(meetingEndIso(m, m.startedAt || m.startTime));
 }
 function timeRangeOf(m: MeetingVo) {
   const startIso = m.startedAt || m.startTime;

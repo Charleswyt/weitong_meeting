@@ -16,7 +16,8 @@
           <div class="detail-grid">
             <div class="detail-row"><span class="dk">会议号</span><span class="dv">{{ meeting.meetingNo || '尚未同步' }}</span></div>
             <div class="detail-row"><span class="dk">开始时间</span><span class="dv">{{ formatDateTime(meeting.startTime) }}</span></div>
-            <div class="detail-row"><span class="dk">时长</span><span class="dv">{{ meeting.durationMinutes }} 分钟</span></div>
+            <div v-if="meeting.status === 'ended'" class="detail-row"><span class="dk">实际结束</span><span class="dv">{{ meeting.endedAt ? formatDateTime(meeting.endedAt) : '未记录' }}</span></div>
+            <div class="detail-row"><span class="dk">预约时长</span><span class="dv">{{ meeting.durationMinutes }} 分钟</span></div>
             <div class="detail-row">
               <span class="dk">创建人</span>
               <span class="dv">{{ meeting.creatorName || meeting.hostName }}<template v-if="meeting.creatorPositionName"> · {{ meeting.creatorPositionName }}</template></span>
