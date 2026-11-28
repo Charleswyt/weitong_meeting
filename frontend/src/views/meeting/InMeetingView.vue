@@ -407,8 +407,16 @@
         <button class="im-btn" :class="{ 'im-btn-off': speakerMuted }" @click="toggleSpeaker">
           <i :class="speakerMuted ? 'ri-volume-mute-line' : 'ri-volume-up-line'" /><span>{{ speakerMuted ? '开启声音' : '关闭声音' }}</span>
         </button>
-        <button v-if="handheld" class="im-btn" :class="{ 'im-btn-on': speakerRoute === 'loudspeaker' }" @click="toggleOutputRoute">
-          <i :class="speakerRoute === 'loudspeaker' ? 'ri-volume-up-line' : 'ri-headphone-line'" /><span>{{ speakerRoute === 'loudspeaker' ? '扬声器' : '听筒' }}</span>
+        <button v-if="handheld" class="im-btn" :class="{ 'im-btn-on': speakerRoute !== 'earpiece' }" @click="toggleOutputRoute">
+          <i :class="routeIcon" /><span>{{ routeLabel }}</span>
+        </button>
+        <button
+          v-if="!handheld && headsetAvailable"
+          class="im-btn"
+          :class="{ 'im-btn-on': speakerRoute === 'headset' }"
+          @click="toggleHeadset"
+        >
+          <i class="ri-headphone-line" /><span>{{ speakerRoute === 'headset' ? '耳机' : '切到耳机' }}</span>
         </button>
         <button
           v-if="!isVoiceMode"
@@ -417,6 +425,9 @@
           @click="toggleCamera"
         >
           <i :class="cameraOn ? 'ri-vidicon-line' : 'ri-video-off-line'" /><span>{{ cameraOn ? '关视频' : '开视频' }}</span>
+        </button>
+        <button v-if="handheld && cameraOn && !isVoiceMode" class="im-btn" @click="flipCamera">
+          <i class="ri-camera-switch-line" /><span>{{ cameraFacing === 'environment' ? '后摄' : '前摄' }}</span>
         </button>
         <button
           v-if="!isCompact"
@@ -646,8 +657,12 @@ import appIcon from '@/assets/icon.png'
 import {
   pickPreferredSpeakerId,
   pickPreferredMicId,
+  pickBuiltinMicId,
+  findHeadset,
+  headsetDeviceIds,
   applySinkIdToElement,
   syncAllRemoteAudioElements,
+  type HeadsetRoute,
 } from '@/utils/audioRouting'
 import {
   installPlaybackUnlock,
@@ -658,7 +673,7 @@ import {
   resumeRemotePlayback,
   setOutputRoute,
 } from '@/utils/playbackOutput'
-import { acquireMicrophoneTrack, useMediaSettings } from '@/composables/useMediaSettings'
+import { acquireFacingCamera, acquireMicrophoneTrack, useMediaSettings } from '@/composables/useMediaSettings'
 import { useViewport } from '@/composables/useViewport'
 import { useFaceEnhancement } from '@/composables/useFaceEnhancement'
 import { useWhipPublish, describePublishError } from '@/composables/useWhipPublish'
@@ -955,6 +970,12 @@ const speakerMuted = ref(false)
 const activeSpeakerSinkId = ref('')
 const handheld = isHandheld()
 const speakerRoute = ref(outputRoute())
+const headsetAvailable = ref(false)
+const cameraFacing = ref<'user' | 'environment'>('user')
+let knownHeadsetIds = new Set<string>()
+let latestHeadset: HeadsetRoute | null = null
+const routeLabel = computed(() => speakerRoute.value === 'headset' ? '耳机' : speakerRoute.value === 'earpiece' ? '听筒' : '扬声器')
+const routeIcon = computed(() => speakerRoute.value === 'headset' ? 'ri-headphone-line' : speakerRoute.value === 'earpiece' ? 'ri-customer-service-2-line' : 'ri-volume-up-line')
 const playbackBlocked = ref(false)
 let deviceChangeTimer: number | null = null
 let stopPlaybackWatch: (() => void) | null = null
@@ -966,10 +987,29 @@ async function toggleSpeaker() {
 }
 
 function toggleOutputRoute() {
+  if (headsetAvailable.value) {
+    const order = ['loudspeaker', 'headset', 'earpiece'] as const
+    const idx = order.indexOf(speakerRoute.value as typeof order[number])
+    const next = order[(idx + 1) % order.length]
+    if (next === 'headset') {
+      void useHeadset('manual')
+      return
+    }
+    void leaveHeadset(next)
+    return
+  }
   const next = speakerRoute.value === 'loudspeaker' ? 'earpiece' : 'loudspeaker'
   speakerRoute.value = next
   setOutputRoute(next)
   void resumeRemotePlayback()
+}
+
+function toggleHeadset() {
+  if (speakerRoute.value === 'headset') {
+    void leaveHeadset('loudspeaker')
+    return
+  }
+  void useHeadset('manual')
 }
 
 async function unlockPlayback() {
@@ -980,8 +1020,27 @@ async function reconcileAudioDevices(reason: 'init' | 'devicechange') {
   if (!navigator.mediaDevices?.enumerateDevices) return
   try {
     const devs = await navigator.mediaDevices.enumerateDevices()
-    // 手机和平板不套扬声器 deviceId：那串号是另一台电脑的，硬套会没声音。
-    // 外放/听筒/蓝牙由系统路由，上面的「扬声器」按钮只切换外放和听筒。
+    const headset = findHeadset(devs)
+    const ids = headsetDeviceIds(devs)
+    const appeared = [...ids].some((id) => !knownHeadsetIds.has(id))
+    const hadHeadset = knownHeadsetIds.size > 0 || headsetAvailable.value
+    knownHeadsetIds = ids
+    latestHeadset = headset
+    headsetAvailable.value = !!headset
+
+    if (headset && (reason === 'init' || appeared)) {
+      await useHeadset(appeared && reason === 'devicechange' ? 'plug' : 'quiet')
+      return
+    }
+    if (!headset && hadHeadset && speakerRoute.value === 'headset') {
+      await leaveHeadset('loudspeaker')
+      if (reason === 'devicechange') ElMessage.info('耳机已断开，已切回扬声器')
+      return
+    }
+
+    if (speakerRoute.value === 'headset') return
+
+    // 没有点名耳机时：手机外放不套另一台电脑留下的 deviceId。
     if (handheld) {
       activeSpeakerSinkId.value = ''
       keepLoudspeakerOnHandheld()
@@ -1012,6 +1071,101 @@ async function reconcileAudioDevices(reason: 'init' | 'devicechange') {
     }
   } catch (e) {
     console.warn('[audio-routing] 设备检测失败:', e)
+  }
+}
+
+async function useHeadset(reason: 'plug' | 'manual' | 'quiet') {
+  const headset = latestHeadset
+  if (!headset) return
+  speakerRoute.value = 'headset'
+  setOutputRoute('headset')
+  activeSpeakerSinkId.value = headset.speakerId
+  await syncAllRemoteAudioElements(speakerMuted.value, headset.speakerId)
+  if (headset.micId) await switchMicTo(headset.micId)
+  if (reason === 'plug') {
+    const name = headset.speakerLabel.replace(/\s*\(.*\)\s*$/, '').trim() || '耳机'
+    ElMessage.success(`已切换到${name}`)
+  }
+}
+
+async function leaveHeadset(next: 'loudspeaker' | 'earpiece') {
+  speakerRoute.value = next
+  setOutputRoute(next)
+  activeSpeakerSinkId.value = ''
+  const devs = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[])
+  if (!handheld) {
+    const picked = pickPreferredSpeakerId(devs, media.prefs.value?.speakerDeviceId)
+    if (picked.deviceId && !/headset|headphone|蓝牙|耳机/i.test(picked.label)) {
+      activeSpeakerSinkId.value = picked.deviceId
+    }
+  }
+  const builtin = pickBuiltinMicId(devs)
+  if (builtin) await switchMicTo(builtin)
+  await syncAllRemoteAudioElements(speakerMuted.value, activeSpeakerSinkId.value)
+  void resumeRemotePlayback()
+}
+
+async function switchMicTo(deviceId: string) {
+  if (!deviceId || !micOn.value) return
+  const prefs = media.effectivePrefs()
+  const track = await acquireMicrophoneTrack({ ...(prefs || {}), microphoneDeviceId: deviceId } as NonNullable<typeof prefs>)
+  if (!track) return
+  const stream = selfStream.value
+  if (stream) {
+    stream.getAudioTracks().forEach((t) => {
+      stream.removeTrack(t)
+      t.stop()
+    })
+    stream.addTrack(track)
+  } else {
+    selfStream.value = new MediaStream([track])
+  }
+  try {
+    if (whipAudio.published()) await whipAudio.replaceAudioTrack(track)
+    else await publishMicrophone()
+  } catch (e) {
+    console.warn('[whip] 切换麦克风失败，回退重推', e)
+    await publishMicrophone().catch(() => undefined)
+  }
+}
+
+let flippingCamera = false
+async function flipCamera() {
+  if (flippingCamera || !cameraOn.value) return
+  flippingCamera = true
+  const next = cameraFacing.value === 'user' ? 'environment' : 'user'
+  try {
+    const track = await acquireFacingCamera(next, media.effectivePrefs())
+    if (!track) {
+      ElMessage.warning('没有切到另一颗摄像头')
+      return
+    }
+    const stream = selfStream.value
+    if (stream) {
+      stream.getVideoTracks().forEach((t) => {
+        stream.removeTrack(t)
+        t.stop()
+      })
+      stream.addTrack(track)
+    } else {
+      selfStream.value = new MediaStream([track])
+    }
+    cameraFacing.value = next
+    bindSelfVideoLiveEvents(stream || selfStream.value!)
+    if (selfStream.value) faceRoi.attachStream(selfStream.value)
+    refreshSelfVideoLive()
+    if (selfRef.value) attachSelf(selfRef.value)
+    if (whip.published() && cameraOn.value) {
+      try {
+        if (whip.canReplaceVideoTrack(track)) await whip.replaceVideoTrack(track)
+        else await publishCamera()
+      } catch (e) {
+        console.warn('[whip] 原地换镜头失败，回退重发布', e)
+        await publishCamera().catch(() => undefined)
+      }
+    }
+  } finally {
+    flippingCamera = false
   }
 }
 
@@ -1513,7 +1667,7 @@ const netTitle = computed(() =>
 )
 
 const selfStyle = computed(() => ({
-  transform: media.prefs.value?.mirrorVideo ? 'scaleX(-1)' : '',
+  transform: cameraFacing.value === 'user' && media.prefs.value?.mirrorVideo ? 'scaleX(-1)' : '',
 }))
 
 const { speakingSelf, start: startSpeaking, stop: stopSpeaking } = useSpeaking()
@@ -1852,7 +2006,11 @@ async function publishCamera(): Promise<boolean> {
 async function ensureLiveMicTrack(): Promise<MediaStreamTrack | null> {
   const existing = selfStream.value?.getAudioTracks().find((t) => t.readyState === 'live')
   if (existing) return existing
-  const track = await acquireMicrophoneTrack(media.effectivePrefs())
+  const prefs = media.effectivePrefs()
+  const micId = speakerRoute.value === 'headset' && latestHeadset?.micId
+    ? latestHeadset.micId
+    : prefs?.microphoneDeviceId
+  const track = await acquireMicrophoneTrack(prefs ? { ...prefs, microphoneDeviceId: micId || prefs.microphoneDeviceId } : null)
   if (!track) return null
   if (!selfStream.value) {
     selfStream.value = new MediaStream([track])

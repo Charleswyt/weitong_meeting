@@ -2,16 +2,18 @@
   <div
     class="app-shell"
     :class="{
-      'is-phone': isPhone,
-      'is-tablet': isTablet,
+      'is-phone': isAppShell,
+      'is-tablet': isTablet && !isAppShell,
       'is-desktop': isDesktop,
+      'is-fold-wide': fold === 'wide',
+      'is-fold-triple': fold === 'triple',
       'sidebar-collapsed': isDesktop && sidebarCollapsed,
       'in-meeting': immersiveMeeting,
       'drawer-open': drawerOpen,
     }"
   >
     <!-- 手机顶栏：会中全沉浸时收起，把高度还给画面 -->
-    <header v-if="isPhone && !immersiveMeeting" class="mobile-top">
+    <header v-if="isAppShell && !immersiveMeeting" class="mobile-top">
       <button
         class="mobile-top-btn"
         type="button"
@@ -35,13 +37,13 @@
     </header>
 
     <div
-      v-if="isPhone && drawerOpen"
+      v-if="isAppShell && drawerOpen"
       class="drawer-mask"
       @click="drawerOpen = false"
       @touchmove.prevent
     />
 
-    <aside class="sidebar" :class="{ 'is-drawer': isPhone }">
+    <aside class="sidebar" :class="{ 'is-drawer': isAppShell }">
       <div
         class="sidebar-header"
         title="返回会议管理"
@@ -74,7 +76,7 @@
           />
         </button>
         <button
-          v-if="isPhone"
+          v-if="isAppShell"
           class="drawer-close"
           type="button"
           aria-label="关闭菜单"
@@ -260,7 +262,7 @@
 
     <!-- 手机底栏：会中沉浸时不占高度；入口与侧栏同源，少一层信息即可稳定进出会 -->
     <nav
-      v-if="isPhone && !immersiveMeeting"
+      v-if="isAppShell && !immersiveMeeting"
       class="mobile-tabbar"
       aria-label="主导航"
     >
@@ -395,7 +397,7 @@ const userStore = useUserStore();
 const appStore = useAppStore();
 const meetingStore = useMeetingStore();
 const composeStore = useComposeStore();
-const { isPhone, isTablet, isDesktop } = useViewport();
+const { isTablet, isDesktop, isAppShell, fold } = useViewport();
 
 /** 会中页全屏沉浸：不占顶栏/底栏/侧栏，把可视高度全给画面与主控。 */
 const immersiveMeeting = computed(

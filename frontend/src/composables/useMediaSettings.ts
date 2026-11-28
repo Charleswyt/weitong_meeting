@@ -612,6 +612,38 @@ function buildVideoConstraints(p: UserSettingsVo | null): MediaTrackConstraints 
   return video
 }
 
+/** 手持设备前后镜头。不沿用已记住的 deviceId，否则会钉死在前摄上。 */
+export async function acquireFacingCamera(
+  facing: 'user' | 'environment',
+  p: UserSettingsVo | null,
+): Promise<MediaStreamTrack | null> {
+  if (!navigator.mediaDevices?.getUserMedia) return null
+  const base = buildVideoConstraints(p)
+  delete base.deviceId
+  const take = async (video: MediaTrackConstraints) => {
+    const stream = await navigator.mediaDevices.getUserMedia({ video, audio: false })
+    const track = stream.getVideoTracks()[0]
+    if (!track) {
+      stream.getTracks().forEach((t) => t.stop())
+      return null
+    }
+    stream.getTracks().forEach((t) => {
+      if (t !== track) t.stop()
+    })
+    return track
+  }
+  try {
+    return await take({ ...base, facingMode: { exact: facing } })
+  } catch {
+    try {
+      return await take({ ...base, facingMode: facing })
+    } catch (e: any) {
+      console.warn('[media] 切换镜头失败', e?.name, e?.message)
+      return null
+    }
+  }
+}
+
 /** 仅补采麦克风（开麦时若流里没有 live 音轨）。不碰已有画面轨。 */
 export async function acquireMicrophoneTrack(
   p: UserSettingsVo | null,

@@ -9,7 +9,7 @@
   --mobile-top-h: 52px;
 }
 
-/* 触控：可点区域别挤成 24px 方块 */
+/* 触控：可点区域别挤成 24px 方块。折叠屏展开后仍是 App，不因为变宽就改成桌面悬停。 */
 @media (hover: none) and (pointer: coarse) {
   .im-btn,
   .im-icon-btn,
@@ -79,6 +79,40 @@
     right: 12px !important;
     bottom: calc(12px + var(--safe-bottom) + var(--mobile-nav-h)) !important;
     width: auto !important;
+  }
+}
+
+/* 手机、窄折、宽折、双折、三折：底栏 App，而不是把弹窗留在屏幕中间。 */
+html[data-app='1'] body,
+html[data-app='1'] #app {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+}
+
+html[data-app='1'] input:not([type='checkbox']):not([type='radio']):not([type='range']),
+html[data-app='1'] select,
+html[data-app='1'] textarea {
+  font-size: 16px !important;
+}
+
+html[data-fold='wide'] .content-scroll,
+html[data-fold='triple'] .content-scroll {
+  padding-left: max(20px, var(--safe-left));
+  padding-right: max(20px, var(--safe-right));
+}
+
+html[data-fold='triple'] .content-scroll {
+  padding-left: max(32px, var(--safe-left));
+  padding-right: max(32px, var(--safe-right));
+}
+
+/* 笔记本 / 台式机：窗口变窄按档位重排，缩放被夹在 0.8–1.5。 */
+@media (pointer: fine) {
+  html {
+    min-width: 320px;
   }
 }
 

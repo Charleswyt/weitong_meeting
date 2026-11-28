@@ -7,7 +7,7 @@
  */
 import { getSpeakerVolume } from '@/utils/audioRouting'
 
-export type OutputRoute = 'loudspeaker' | 'earpiece'
+export type OutputRoute = 'loudspeaker' | 'earpiece' | 'headset'
 
 type AudioSessionNav = Navigator & { audioSession?: { type: string } }
 
@@ -38,8 +38,9 @@ export function onPlaybackBlocked(fn: (blocked: boolean) => void): () => void {
 function applySession(next: OutputRoute) {
   const session = (navigator as AudioSessionNav).audioSession
   if (!session) return
-  // playback = 媒体外放；play-and-record = 通话听筒。只有手持设备需要显式指定。
-  session.type = next === 'earpiece' ? 'play-and-record' : 'playback'
+  // playback = 媒体外放；play-and-record = 通话听筒。
+  // auto = 交给系统：蓝牙或有线耳机插上后走耳机，而不是被外放盖掉。
+  session.type = next === 'earpiece' ? 'play-and-record' : next === 'headset' ? 'auto' : 'playback'
 }
 
 export function setOutputRoute(next: OutputRoute) {

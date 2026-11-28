@@ -14,12 +14,73 @@ const BUILTIN_SPEAKER_RE =
 const VIRTUAL_MIC_RE =
   /(立体声混音|stereo\s+mix|virtual|vb-?cable|voicemeeter|obs\b|hdmi|displayport)/i
 
+/** 有线耳机、蓝牙耳机、头戴通话设备。显示口上的 HDMI 音频不算。 */
+const HEADSET_RE =
+  /(headphone|headset|earbud|airpods?|buds|bluetooth|蓝牙|耳机|hands-?free|a2dp|hfp|freebuds|jabra|plantronics)/i
+
 export function isDisplayAudioDevice(label: string): boolean {
   return DISPLAY_AUDIO_RE.test(label || '')
 }
 
 export function isVirtualOrInvalidMic(label: string): boolean {
   return VIRTUAL_MIC_RE.test(label || '')
+}
+
+export function isHeadsetLabel(label: string): boolean {
+  const text = label || ''
+  if (!text || isDisplayAudioDevice(text)) return false
+  return HEADSET_RE.test(text)
+}
+
+export interface HeadsetRoute {
+  speakerId: string
+  speakerLabel: string
+  micId: string
+  micLabel: string
+}
+
+function headsetRank(label: string): number {
+  const text = label.toLowerCase()
+  if (/headset|hands-?free|hfp|通话/.test(text)) return 3
+  if (isHeadsetLabel(label)) return 2
+  return 0
+}
+
+/** 当前枚举里是否有耳机。扬声器优先通话用的 Headset，而不是只放音乐的 A2DP。 */
+export function findHeadset(devices: MediaDeviceInfo[]): HeadsetRoute | null {
+  const outputs = devices.filter((d) => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'communications')
+  const inputs = devices.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'communications')
+  const speakers = outputs
+    .filter((d) => d.deviceId !== 'default' && isHeadsetLabel(d.label))
+    .sort((a, b) => headsetRank(b.label) - headsetRank(a.label))
+  const mics = inputs.filter((d) => d.deviceId !== 'default' && isHeadsetLabel(d.label) && !isVirtualOrInvalidMic(d.label))
+  const speaker = speakers[0]
+  const mic = mics[0]
+  const fallback = outputs.find((d) => d.deviceId === 'default' && isHeadsetLabel(d.label))
+  if (!speaker && !mic && !fallback) return null
+  return {
+    speakerId: speaker?.deviceId || fallback?.deviceId || '',
+    speakerLabel: speaker?.label || mic?.label || fallback?.label || '耳机',
+    micId: mic?.deviceId || '',
+    micLabel: mic?.label || '',
+  }
+}
+
+export function headsetDeviceIds(devices: MediaDeviceInfo[]): Set<string> {
+  const ids = new Set<string>()
+  for (const d of devices) {
+    if ((d.kind === 'audioinput' || d.kind === 'audiooutput') && isHeadsetLabel(d.label) && d.deviceId) {
+      ids.add(`${d.kind}:${d.deviceId}`)
+    }
+  }
+  return ids
+}
+
+/** 耳机还在时，挑一颗不是耳机的麦克风，供切回外放。 */
+export function pickBuiltinMicId(devices: MediaDeviceInfo[]): string {
+  const inputs = devices.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')
+  const builtin = inputs.find((d) => !isHeadsetLabel(d.label) && !isVirtualOrInvalidMic(d.label))
+  return builtin?.deviceId || ''
 }
 
 /**
