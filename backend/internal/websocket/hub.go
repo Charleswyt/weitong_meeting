@@ -65,18 +65,7 @@ func (h *Hub) BroadcastControl(meetingId int64, excludeUserId int64, ev WsEvent)
 	if !ok {
 		return
 	}
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return
-	}
-	room.clientsMu.Lock()
-	defer room.clientsMu.Unlock()
-	for ws, uid := range room.clients {
-		if excludeUserId != 0 && uid == excludeUserId {
-			continue
-		}
-		_ = ws.WriteMessage(1, raw)
-	}
+	room.deliver(nil, excludeUserId, ev)
 }
 
 // SendToUser 向指定会议房间里的某个用户定向发送 WS 事件（如被主持人移出会议）。
@@ -92,11 +81,21 @@ func (h *Hub) SendToUser(meetingId, userId int64, ev WsEvent) {
 		return
 	}
 	room.clientsMu.Lock()
-	defer room.clientsMu.Unlock()
-	for ws, uid := range room.clients {
-		if uid == userId {
-			_ = ws.WriteMessage(1, raw)
+	targets := make([]struct {
+		ws *ghttp.WebSocket
+		c  *wsClient
+	}, 0, 1)
+	for ws, c := range room.clients {
+		if c.userId == userId {
+			targets = append(targets, struct {
+				ws *ghttp.WebSocket
+				c  *wsClient
+			}{ws, c})
 		}
+	}
+	room.clientsMu.Unlock()
+	for _, t := range targets {
+		t.c.write(t.ws, raw)
 	}
 }
 
@@ -105,7 +104,7 @@ type Room struct {
 	hub       *Hub
 	adapter   *thirdparty.Adapter
 	registry  *session.Registry
-	clients   map[*ghttp.WebSocket]int64 // ws → userId
+	clients   map[*ghttp.WebSocket]*wsClient
 	clientsMu sync.Mutex
 	lastState *thirdparty.MeetingResponse
 	// lastRosterFrame 是上一次真正发给前端的名单帧，用来判"这次要不要再发一遍"。
@@ -117,7 +116,20 @@ type Room struct {
 	terminalAnnounced bool
 	// roster 只由单一 poll 协程读写，无需加锁；受邀名单建会后不变，头像中途改动等重连即可。
 	roster *service.Roster
+	// talk 是语音对讲话权，由 ApplyTalk 读写。
+	talk   TalkFloor
+	talkMu sync.Mutex
+	// lastClockSent 只由 poll 协程读写，把对时广播压到几秒一次。
+	lastClockSent time.Time
 }
+
+// wsClient 串行化一条连接上的写。广播先复制名单再放开房间锁，慢连接只堵住自己。
+type wsClient struct {
+	userId  int64
+	writeMu sync.Mutex
+}
+
+const wsWriteLimit = 2 * time.Second
 
 // rosterSnapshot 懒加载本域补充信息（受邀名单 + 账号头像）。
 func (room *Room) rosterSnapshot() *service.Roster {
@@ -160,26 +172,48 @@ func (h *Hub) Serve(r *ghttp.Request) {
 		return
 	}
 
-	room := h.ensureRoom(meetingId)
-	room.clientsMu.Lock()
-	room.clients[ws] = userId
-	room.clientsMu.Unlock()
-
+	room := h.bindClient(meetingId, ws, userId)
 	room.readPump(ws, userId)
+	h.unbindClient(meetingId, ws)
+	ws.Close()
+}
 
+// bindClient 在枢纽锁内创建房间并登记连接，避免“最后一人离开”把刚连上的人摘掉。
+func (h *Hub) bindClient(meetingId int64, ws *ghttp.WebSocket, userId int64) *Room {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	room := h.ensureRoomLocked(meetingId)
+	room.clientsMu.Lock()
+	room.clients[ws] = &wsClient{userId: userId}
+	room.clientsMu.Unlock()
+	return room
+}
+
+// unbindClient 在同一把枢纽锁内摘掉连接，房间空了才停轮询。
+func (h *Hub) unbindClient(meetingId int64, ws *ghttp.WebSocket) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	room, ok := h.rooms[meetingId]
+	if !ok {
+		return
+	}
 	room.clientsMu.Lock()
 	delete(room.clients, ws)
 	empty := len(room.clients) == 0
 	room.clientsMu.Unlock()
-	if empty {
-		h.stopRoomIfEmpty(meetingId)
+	if empty && len(h.registry.SessionsSnapshot(meetingId)) == 0 {
+		room.cancel()
+		delete(h.rooms, meetingId)
 	}
-	ws.Close()
 }
 
 func (h *Hub) ensureRoom(meetingId int64) *Room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.ensureRoomLocked(meetingId)
+}
+
+func (h *Hub) ensureRoomLocked(meetingId int64) *Room {
 	if room, ok := h.rooms[meetingId]; ok {
 		return room
 	}
@@ -188,7 +222,7 @@ func (h *Hub) ensureRoom(meetingId int64) *Room {
 		hub:       h,
 		adapter:   h.adapter,
 		registry:  h.registry,
-		clients:   make(map[*ghttp.WebSocket]int64),
+		clients:   make(map[*ghttp.WebSocket]*wsClient),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	room.cancel = cancel
@@ -203,24 +237,8 @@ func (h *Hub) EnsureRoom(meetingId int64) {
 	h.ensureRoom(meetingId)
 }
 
-func (h *Hub) stopRoomIfEmpty(meetingId int64) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	room, ok := h.rooms[meetingId]
-	if !ok {
-		return
-	}
-	room.clientsMu.Lock()
-	noClients := len(room.clients) == 0
-	room.clientsMu.Unlock()
-	if noClients && len(h.registry.SessionsSnapshot(meetingId)) == 0 {
-		room.cancel()
-		delete(h.rooms, meetingId)
-	}
-}
-
-// retireRoom 停掉并摘掉这场会的心跳轮询。会话全没了却还挂着 WS 客户端时 stopRoomIfEmpty
-// 永远不会触发，轮询协程就每秒空转一次并把 rooms 占死。
+// retireRoom 停掉并摘掉这场会的心跳轮询。会话全没了却还挂着 WS 客户端时，
+// 只靠连接断开收房间永远不会触发，轮询协程就每秒空转一次并把 rooms 占死。
 func (h *Hub) retireRoom(meetingId int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -257,13 +275,21 @@ func (room *Room) poll(ctx context.Context) {
 // 幽灵成员会永久滞留在会议里 —— 到点就替它离开。
 const sessionIdleGrace = 30 * time.Second
 
-// heartbeatAll 逐个会话续期。返回 true 表示至少有一次心跳成功、状态已刷新。
+// heartbeatAll 给每个在会会话续期。上游往返并行发出，状态仍回到这一条协程里合并，
+// 避免一个人的慢心跳把整场会的令牌续期拖过期。
 func (room *Room) heartbeatAll(ctx context.Context) {
 	sessions := room.registry.SessionsSnapshot(room.meetingId)
-	var aliveToken string
 	now := time.Now()
 	reclaimed := 0
+	type pending struct {
+		sess  *session.Session
+		media thirdparty.MediaState
+	}
+	queue := make([]pending, 0, len(sessions))
 	for _, s := range sessions {
+		if ctx.Err() != nil {
+			return
+		}
 		if now.Sub(s.LastSeen) > sessionIdleGrace && !room.hasClientFor(s.UserId) {
 			glog.Infof(ctx, "meeting %d user %d 静默超过 %s 且无 WS 连接，替其离开会议（回收幽灵会话）",
 				room.meetingId, s.UserId, sessionIdleGrace)
@@ -281,26 +307,64 @@ func (room *Room) heartbeatAll(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		resp, err := room.adapter.Heartbeat(ctx, s.ParticipantToken, &media)
-		if err != nil {
-			if isNotJoined(err) {
-				glog.Warningf(ctx, "meeting %d user %d 已被上游判定不在会中，剔除本地会话: %v", room.meetingId, s.UserId, err)
-				room.releaseWhepSessions(ctx, s.UserId)
-				room.registry.Leave(room.meetingId, s.UserId)
-				reclaimed++
-			} else {
-				glog.Warningf(ctx, "heartbeat meeting %d user %d failed: %v", room.meetingId, s.UserId, err)
+		queue = append(queue, pending{sess: s, media: media})
+	}
+
+	type result struct {
+		sess      *session.Session
+		resp      *thirdparty.MeetingResponse
+		notJoined bool
+	}
+	results := make([]result, len(queue))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	for i, job := range queue {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(i int, job pending) {
+			defer wg.Done()
+			select {
+			case <-ctx.Done():
+				return
+			case sem <- struct{}{}:
 			}
+			defer func() { <-sem }()
+			resp, err := room.adapter.Heartbeat(ctx, job.sess.ParticipantToken, &job.media)
+			if err != nil {
+				if isNotJoined(err) {
+					results[i] = result{sess: job.sess, notJoined: true}
+					return
+				}
+				glog.Warningf(ctx, "heartbeat meeting %d user %d failed: %v", room.meetingId, job.sess.UserId, err)
+				return
+			}
+			results[i] = result{sess: job.sess, resp: resp}
+		}(i, job)
+	}
+	wg.Wait()
+
+	var aliveToken string
+	for _, item := range results {
+		if item.sess == nil {
 			continue
 		}
-		aliveToken = s.ParticipantToken
-		room.applyState(resp, s.UserId)
+		if item.notJoined {
+			glog.Warningf(ctx, "meeting %d user %d 已被上游判定不在会中，剔除本地会话", room.meetingId, item.sess.UserId)
+			room.releaseWhepSessions(ctx, item.sess.UserId)
+			room.registry.Leave(room.meetingId, item.sess.UserId)
+			reclaimed++
+			continue
+		}
+		aliveToken = item.sess.ParticipantToken
+		room.applyState(item.resp, item.sess.UserId)
 	}
 	if aliveToken != "" {
 		room.pollMessages(ctx, aliveToken)
 	}
 	// 会话全没了就收掉轮询：心跳、聊天轮询都要参会令牌，没会话时它只是每秒空转，
-	// 而且客户端还挂着 WS 的话 stopRoomIfEmpty 永远不会触发。
+	// 而且客户端还挂着时，只等连接断开永远收不掉这间房间。
 	if len(room.registry.SessionsSnapshot(room.meetingId)) == 0 {
 		// 被上游判死/被判幽灵回收的会话不会自己通知前端，这里补发一次终态，
 		// 否则页面拿着 sessionStorage 里的 meetingId 永远停在会中。
@@ -363,8 +427,8 @@ func (room *Room) releaseWhepSessions(ctx context.Context, userId int64) {
 func (room *Room) hasClientFor(userId int64) bool {
 	room.clientsMu.Lock()
 	defer room.clientsMu.Unlock()
-	for _, uid := range room.clients {
-		if uid == userId {
+	for _, c := range room.clients {
+		if c.userId == userId {
 			return true
 		}
 	}
@@ -441,10 +505,13 @@ func (room *Room) applyState(resp *thirdparty.MeetingResponse, byUserId int64) {
 	if prev == nil || diffPublications(prev.Publications, resp.Publications) {
 		room.broadcast(WsEvent{Type: "streams", Data: states.Streams})
 	}
-	room.broadcast(WsEvent{Type: "time", Data: map[string]interface{}{
-		"serverTime":   resp.ServerUnixMs,
-		"clockDriftMs": resp.ServerClockUncertaintyMs,
-	}})
+	if now := time.Now(); now.Sub(room.lastClockSent) >= 5*time.Second {
+		room.lastClockSent = now
+		room.broadcast(WsEvent{Type: "time", Data: map[string]interface{}{
+			"serverTime":   resp.ServerUnixMs,
+			"clockDriftMs": resp.ServerClockUncertaintyMs,
+		}})
+	}
 }
 
 func (room *Room) pollMessages(ctx context.Context, token string) {
@@ -499,20 +566,43 @@ func (room *Room) broadcast(evt WsEvent) {
 }
 
 func (room *Room) send(except *ghttp.WebSocket, evt WsEvent) {
+	room.deliver(except, 0, evt)
+}
+
+// deliver 先复制连接再写。写发生在房间锁外面，一条卡住的连接不会挡住其他人的进出和广播。
+func (room *Room) deliver(except *ghttp.WebSocket, excludeUserId int64, evt WsEvent) {
 	payload, err := json.Marshal(evt)
 	if err != nil {
 		return
 	}
 	room.clientsMu.Lock()
-	defer room.clientsMu.Unlock()
-	for ws := range room.clients {
-		if ws == except {
+	targets := make([]*ghttp.WebSocket, 0, len(room.clients))
+	links := make([]*wsClient, 0, len(room.clients))
+	for ws, c := range room.clients {
+		if ws == except || (excludeUserId != 0 && c.userId == excludeUserId) {
 			continue
 		}
-		_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if err := ws.WriteMessage(1, payload); err != nil {
-			glog.Warningf(context.Background(), "ws write failed: %v", err)
-		}
+		targets = append(targets, ws)
+		links = append(links, c)
+	}
+	room.clientsMu.Unlock()
+	var wg sync.WaitGroup
+	for i, ws := range targets {
+		wg.Add(1)
+		go func(ws *ghttp.WebSocket, c *wsClient) {
+			defer wg.Done()
+			c.write(ws, payload)
+		}(ws, links[i])
+	}
+	wg.Wait()
+}
+
+func (c *wsClient) write(ws *ghttp.WebSocket, payload []byte) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = ws.SetWriteDeadline(time.Now().Add(wsWriteLimit))
+	if err := ws.WriteMessage(1, payload); err != nil {
+		glog.Warningf(context.Background(), "ws write failed: %v", err)
 	}
 }
 

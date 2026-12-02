@@ -2,7 +2,7 @@
   <el-drawer
     :model-value="modelValue"
     direction="rtl"
-    size="min(288px, 100vw)"
+    size="min(640px, 92vw)"
     class="ma-drawer"
     append-to-body
     @update:model-value="emit('update:modelValue', $event)"
@@ -18,7 +18,6 @@
               <h3 class="ma-title">会议助手</h3>
               <span v-if="number" class="ma-meeting-no">#{{ number }}</span>
             </div>
-            <p class="ma-subtitle">材料分发 · 加密云录 · 实时字幕与纪要</p>
           </div>
         </div>
         <div class="ma-header-right">
@@ -105,7 +104,8 @@
           >
             <i class="ri-file-text-line" />
             <span>会议纪要</span>
-            <span v-if="state.minutes" class="ma-dot-ready" title="已生成" />
+            <em v-if="openFollowupCount" class="ma-badge">{{ openFollowupCount }}</em>
+            <span v-else-if="minutesBody" class="ma-dot-ready" title="已生成" />
           </button>
         </nav>
 
@@ -132,10 +132,11 @@
               </article>
             </div>
 
-            <div v-else class="ma-empty">
-              <div class="ma-empty-ic"><i class="ri-chat-off-line" /></div>
-              <h4>暂无发言记录</h4>
-              <p>本场会议开启实时转录后的发言内容会汇总在这里。</p>
+            <div v-else class="ma-empty ma-empty--rich">
+              <p class="ma-section-note">
+                {{ state.voiceBound ? '声纹已绑定，同一只麦克风上的不同人会分开署名。' : '声纹未绑定。会中在设置的「字幕与术语」里对着麦克风讲 4 秒即可绑定。' }}
+                术语库 {{ termCount }} 个标准词，之后的发言按这些词校正。
+              </p>
             </div>
           </section>
 
@@ -158,9 +159,9 @@
                   <span>打包下载全部</span>
                 </button>
               </div>
-              <p class="ma-hero-tip">
+              <p v-if="state.host" class="ma-hero-tip">
                 <i class="ri-information-line" />
-                受邀成员可在入会前从会议详情页提前领取全部材料。
+                上传议程、PPT 或附件。受邀成员不用入会，在会议详情里就能领取。
               </p>
             </div>
 
@@ -189,11 +190,7 @@
               </article>
             </div>
 
-            <div v-else class="ma-empty">
-              <div class="ma-empty-ic"><i class="ri-folder-add-line" /></div>
-              <h4>尚未发布会议材料</h4>
-              <p>{{ state.host ? '点击上方「发布会前材料」上传议程、PPT 或附件。' : '主持人发布材料后，可在这里一键查看与下载。' }}</p>
-            </div>
+            <p v-else-if="!state.host" class="ma-section-note">主持人发布后，每一份会出现在这里，也可以打包一次领走。</p>
           </section>
 
           <!-- 加密录制 -->
@@ -325,11 +322,7 @@
               </div>
             </div>
 
-            <div v-else-if="!state.capture" class="ma-empty">
-              <div class="ma-empty-ic"><i class="ri-vidicon-2-line" /></div>
-              <h4>暂无可查看的录制</h4>
-              <p>开启加密云录制并完成写入后，录制轨道将展示在这里。</p>
-            </div>
+            <p v-else-if="!state.capture" class="ma-section-note">主持人在会中打开「云录制」，成员同意后才收录正在发布的摄像头、麦克风和共享屏幕。</p>
 
             <!-- 云端回放播放器 -->
             <div v-if="replayUrl" class="ma-player-box">
@@ -408,45 +401,51 @@
 
           <!-- 会议纪要 -->
           <section v-else-if="tab === 'minutes'" class="ma-section">
-            <div
-              v-if="inMeeting || state.minutesStatus === 'processing'"
-              class="ma-processing-card"
-              role="status"
-            >
-              <div class="ma-processing-ic">
-                <i class="ri-quill-pen-line" />
+            <template v-if="minutesBody">
+            <div class="ma-toolbar">
+              <span class="ma-toolbar-meta">
+                <i class="ri-sparkling-line" /> 已整理完成
+              </span>
+              <div class="ma-toolbar-btns">
+                <button type="button" class="ma-ghost-btn" @click="copyMinutes">
+                  <i class="ri-file-copy-line" /> 复制全文
+                </button>
+                <button type="button" class="ma-ghost-btn" @click="exportMinutes">
+                  <i class="ri-download-line" /> 导出 Markdown
+                </button>
               </div>
-              <h4>{{ inMeeting ? '会议进行中' : '正在智能整理会议纪要' }}</h4>
-              <p>
-                {{
-                  inMeeting
-                    ? '会议结束后将结合发言转录自动生成结构化纪要，届时可在会议列表中查看。'
-                    : '处理中，请稍候片刻，整理完成后将自动刷新展示。'
-                }}
-              </p>
             </div>
-
-            <template v-else-if="state.minutes">
+            <div class="ma-follow">
               <div class="ma-toolbar">
-                <span class="ma-toolbar-meta">
-                  <i class="ri-sparkling-line" /> 已整理完成
-                </span>
-                <div class="ma-toolbar-btns">
-                  <button type="button" class="ma-ghost-btn" @click="copyMinutes">
-                    <i class="ri-file-copy-line" /> 复制全文
-                  </button>
-                  <button type="button" class="ma-ghost-btn" @click="exportMinutes">
-                    <i class="ri-download-line" /> 导出 Markdown
-                  </button>
-                </div>
+                <span class="ma-toolbar-meta">会后跟进 · {{ openFollowupCount }} 项未完成</span>
+                <button type="button" class="ma-ghost-btn" :disabled="!openFollowupCount" @click="copyOpenFollowups">
+                  <i class="ri-file-copy-line" /> 复制未跟进
+                </button>
               </div>
-              <article class="ma-minutes-doc">{{ state.minutes.body }}</article>
+              <div class="ma-follow-filters" role="group" aria-label="跟进筛选">
+                <button type="button" :class="{ on: followFilter === 'open' }" @click="followFilter = 'open'">未跟进</button>
+                <button type="button" :class="{ on: followFilter === 'resolution' }" @click="followFilter = 'resolution'">决议</button>
+                <button type="button" :class="{ on: followFilter === 'todo' }" @click="followFilter = 'todo'">待办</button>
+                <button type="button" :class="{ on: followFilter === 'all' }" @click="followFilter = 'all'">全部</button>
+              </div>
+              <ul v-if="visibleFollowups.length" class="ma-follow-list">
+                <li v-for="item in visibleFollowups" :key="item.id" :class="{ done: followDone[item.id] }">
+                  <div class="ma-follow-main">
+                    <span class="ma-follow-kind" :class="item.kind">{{ item.kind === 'resolution' ? '决议' : '待办' }}</span>
+                    <p :title="item.matter">{{ item.matter }}</p>
+                    <div class="ma-follow-meta">责任人 {{ item.owner }} · 时限 {{ item.due }}</div>
+                  </div>
+                  <button type="button" class="ma-ghost-btn" @click="toggleFollowup(item.id)">
+                    {{ followDone[item.id] ? '已跟进' : '跟进' }}
+                  </button>
+                </li>
+              </ul>
+              <p v-else class="ma-section-note">这份纪要里还没有识别出{{ followFilter === 'resolution' ? '决议' : followFilter === 'todo' ? '待办' : '要跟进的事项' }}。</p>
+            </div>
+            <article class="ma-minutes-doc">{{ minutesBody }}</article>
             </template>
-
-            <div v-else class="ma-empty">
-              <div class="ma-empty-ic"><i class="ri-file-list-3-line" /></div>
-              <h4>暂无已整理的会议纪要</h4>
-              <p>开启发言转录并结束会议后，会议纪要会自动沉淀在这里。</p>
+            <div v-else class="ma-empty ma-empty--rich">
+              <p class="ma-section-note">会议结束后，主持人根据发言记录整理纪要。整理完成后，决议和待办会出现在这里。</p>
             </div>
           </section>
         </div>
@@ -513,6 +512,7 @@ import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { clientPrefs, updateClientPrefs } from '@/utils/clientPrefs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { assistantRequest, jsonBody as payload, type AssistantState as State } from '@/api/assistant'
+import { extractFollowups, type MeetingFollowup } from '@/components/meeting/meetingFollowups'
 import { listen, wav } from '@/utils/meetingSpeech'
 import { sealRecording, openRecording } from '@/utils/sealedRecording'
 import { copyText } from '@/utils/clipboard'
@@ -567,6 +567,52 @@ const admissionError = ref('')
 const consentError = ref('')
 
 const ordered = computed(() => [...captions.value].sort((a, b) => b.at - a.at || b.id - a.id))
+const termCount = computed(() => Object.keys(state.value?.terms || {}).length)
+const minutesBody = computed(() => state.value?.minutes?.body || '')
+const followups = computed(() => extractFollowups(minutesBody.value))
+const followDone = ref<Record<string, true>>({})
+const followFilter = ref<'open' | 'resolution' | 'todo' | 'all'>('open')
+const FOLLOW_KEY = 'wt.meetingFollowups.v1'
+
+function readFollowStore(): Record<string, Record<string, true>> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(FOLLOW_KEY) || '{}')
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function loadFollowups() {
+  followDone.value = readFollowStore()[String(props.meetingId)] || {}
+}
+
+function visibleFollow(item: MeetingFollowup) {
+  if (followFilter.value === 'open') return !followDone.value[item.id]
+  if (followFilter.value === 'all') return true
+  return item.kind === followFilter.value
+}
+
+const visibleFollowups = computed(() => followups.value.filter(visibleFollow))
+const openFollowupCount = computed(() => followups.value.filter((item) => !followDone.value[item.id]).length)
+
+watch(() => props.meetingId, loadFollowups, { immediate: true })
+
+function toggleFollowup(id: string) {
+  const next = { ...followDone.value }
+  if (next[id]) delete next[id]
+  else next[id] = true
+  followDone.value = next
+  const all = readFollowStore()
+  all[String(props.meetingId)] = next
+  localStorage.setItem(FOLLOW_KEY, JSON.stringify(all))
+}
+
+function followupText(item: MeetingFollowup) {
+  const kind = item.kind === 'resolution' ? '决议' : '待办'
+  const status = followDone.value[item.id] ? '已跟进' : '未跟进'
+  return `【${kind}】${item.matter}\n责任人：${item.owner}\n时限：${item.due}\n状态：${status}`
+}
 const managedCapturesFinished = computed(() =>
   (state.value?.managedCaptures || []).filter((r) => r.status !== 'running'),
 )
@@ -635,17 +681,24 @@ async function copyAllCaptions() {
 }
 
 async function copyMinutes() {
-  const body = state.value?.minutes?.body || ''
+  const body = minutesBody.value
   if (!body) return
   if (await copyText(body)) ElMessage.success('会议纪要已复制')
   else ElMessage.warning('复制失败，请手动选中复制')
 }
 
 function exportMinutes() {
-  const body = state.value?.minutes?.body || ''
+  const body = minutesBody.value
   if (!body) return
   const blob = new Blob([body], { type: 'text/markdown;charset=utf-8' })
   saveBlob(blob, `会议纪要-${props.number || props.meetingId}.md`)
+}
+
+async function copyOpenFollowups() {
+  const text = followups.value.filter((item) => !followDone.value[item.id]).map(followupText).join('\n\n')
+  if (!text) return
+  if (await copyText(text)) ElMessage.success('未跟进事项已复制')
+  else ElMessage.warning('复制失败，请手动选中复制')
 }
 
 let seen = 0
@@ -1072,8 +1125,14 @@ async function localFile(e: Event, open: boolean) {
   })
 }
 
+let pollTick = 0
 const timer = setInterval(() => {
-  if (!leaving) void refresh()
+  if (leaving || !alive) return
+  if (!props.modelValue && !props.inMeeting) return
+  const hot = props.modelValue || !!state.value?.transcription.enabled
+  pollTick++
+  if (!hot && state.value && pollTick % 4 !== 0) return
+  void refresh()
 }, 1800)
 
 onBeforeUnmount(() => {
@@ -1155,14 +1214,6 @@ onBeforeUnmount(() => {
   background: var(--bg-hover, var(--el-fill-color));
   color: var(--text-muted, var(--el-text-color-secondary));
   font-variant-numeric: tabular-nums;
-}
-.ma-subtitle {
-  margin: 2px 0 0;
-  font-size: 12px;
-  color: var(--text-muted, var(--el-text-color-secondary));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .ma-header-right {
   display: flex;
@@ -1270,8 +1321,8 @@ onBeforeUnmount(() => {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: 4px;
-  padding: 8px 10px;
+  gap: 6px;
+  padding: 10px 16px;
   background: var(--bg-soft, var(--el-fill-color-light));
   border-bottom: 1px solid var(--border-color, var(--el-border-color-lighter));
   flex-shrink: 0;
@@ -1281,18 +1332,17 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 7px 6px;
+  gap: 6px;
+  padding: 8px 12px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text-secondary, var(--el-text-color-regular));
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   min-width: 0;
-  overflow: hidden;
   transition: background 0.16s, color 0.16s, box-shadow 0.16s;
 }
 .ma-tab i {
@@ -1339,7 +1389,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px;
+  padding: 18px 20px 24px;
 }
 .ma-section {
   display: flex;
@@ -1947,6 +1997,72 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   color: var(--text-muted, var(--el-text-color-secondary));
 }
+.ma-follow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-card, var(--el-bg-color));
+  border: 1px solid var(--border-color, var(--el-border-color-lighter));
+}
+.ma-follow-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ma-follow-filters button {
+  border: 1px solid var(--border-color, var(--el-border-color));
+  background: transparent;
+  color: inherit;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ma-follow-filters button.on {
+  background: rgba(22, 93, 255, 0.85);
+  border-color: transparent;
+  color: #fff;
+}
+.ma-follow-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ma-follow-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--bg-page, var(--el-fill-color-lighter));
+}
+.ma-follow-list li.done { opacity: 0.62; }
+.ma-follow-main { min-width: 0; }
+.ma-follow-main p {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-primary, var(--el-text-color-primary));
+}
+.ma-follow-kind {
+  display: inline-flex;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 18px;
+}
+.ma-follow-kind.resolution { background: rgba(22, 93, 255, 0.14); color: #165dff; }
+.ma-follow-kind.todo { background: rgba(245, 158, 11, 0.16); color: #b45309; }
+.ma-follow-meta {
+  font-size: 12px;
+  color: var(--text-muted, var(--el-text-color-secondary));
+}
 .ma-minutes-doc {
   margin: 0;
   padding: 16px 18px;
@@ -1992,10 +2108,29 @@ onBeforeUnmount(() => {
 }
 .ma-empty p {
   margin: 0;
-  max-width: 300px;
+  max-width: 36rem;
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--text-muted, var(--el-text-color-secondary));
+}
+.ma-empty--rich {
+  align-items: stretch;
+  text-align: left;
+  padding: 22px 18px 16px;
+}
+.ma-empty--rich .ma-empty-ic,
+.ma-empty--rich h4,
+.ma-empty--rich p {
+  align-self: center;
+  text-align: center;
+}
+
+.ma-section-note {
+  margin: 0;
+  max-width: 40rem;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary, var(--el-text-color-regular));
 }
 
 /* ── Live Captions Overlay ── */

@@ -120,6 +120,7 @@ class Features(unittest.TestCase):
         self.assertIn("行动项", out["body"])
         self.assertIn("乙", out["body"])
         self.assertIn("#1", out["body"])
+        self.assertIn("[待办] 责任人：乙；事项：我负责周五提交；时限：周五", out["body"])
         with self.assertRaises(Problem):
             self.app.minutes(self.host, {"revision": 0, "body": "覆盖"})
         self.assertIsNone(self.app.state(self.invited)["minutes"])

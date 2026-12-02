@@ -119,6 +119,98 @@
               <span>等待对方加入…</span>
             </div>
           </div>
+          <section class="voice-console" aria-label="语音呼叫">
+            <header class="voice-console-head">
+              <div>
+                <span class="voice-console-kicker">语音呼叫</span>
+                <strong>{{ talkScopeName }} · {{ talkDuplexName }}</strong>
+              </div>
+              <div class="voice-device">
+                <button type="button" class="voice-device-btn" :aria-expanded="talkDeviceOpen" @click="talkDeviceOpen = !talkDeviceOpen">
+                  <i :class="talkDeviceMeta.icon" />
+                  <span>{{ talkDeviceMeta.name }}</span>
+                  <i class="ri-arrow-down-s-line" />
+                </button>
+                <div v-if="talkDeviceOpen" class="voice-device-menu">
+                  <button type="button" :class="{ on: talkDevice === 'phone' }" @click="setTalkDevice('phone')">
+                    <i class="ri-smartphone-line" />
+                    <span>手机<small>触控按住说话</small></span>
+                  </button>
+                  <button type="button" :class="{ on: talkDevice === 'terminal' }" @click="setTalkDevice('terminal')">
+                    <i class="ri-computer-line" />
+                    <span>会议终端<small>用底部会控栏发言</small></span>
+                  </button>
+                  <button type="button" :class="{ on: talkDevice === 'radio' }" @click="setTalkDevice('radio')">
+                    <i class="ri-radio-2-line" />
+                    <span>对讲设备<small>大按键，空格也能按住</small></span>
+                  </button>
+                </div>
+              </div>
+            </header>
+            <div class="voice-choice-row" role="group" aria-label="呼叫范围">
+              <button type="button" class="voice-choice" :class="{ on: talkScope === 'individual' || (talkGroupOpen && talkPick === 'individual') }" @click="setTalkScope('individual')">
+                <i class="ri-user-voice-line" />
+                <span>单呼</span>
+                <small>一对一</small>
+              </button>
+              <button type="button" class="voice-choice" :class="{ on: talkScope === 'group' || (talkGroupOpen && talkPick === 'group') }" @click="setTalkScope('group')">
+                <i class="ri-group-line" />
+                <span>组呼</span>
+                <small>选定成员</small>
+              </button>
+              <button type="button" class="voice-choice" :class="{ on: talkScope === 'all' && !(talkGroupOpen && talkPick !== 'all') }" @click="setTalkScope('all')">
+                <i class="ri-broadcast-line" />
+                <span>全呼</span>
+                <small>全体在会</small>
+              </button>
+            </div>
+            <div class="voice-duplex" role="group" aria-label="双工方式">
+              <button type="button" :class="{ on: talkDuplex === 'half' }" @click="setTalkDuplex('half')">
+                <i class="ri-mic-2-line" /> 半双工
+              </button>
+              <button type="button" :class="{ on: talkDuplex === 'full' }" @click="setTalkDuplex('full')">
+                <i class="ri-chat-voice-line" /> 全双工
+              </button>
+            </div>
+            <button v-if="talkDuplex === 'half'" type="button" class="voice-lock" :class="{ on: talkForce }" @click="talkForce = !talkForce">
+              <i class="ri-lock-2-line" />
+              <span><strong>锁定话权</strong><small>这次发言不能被打断</small></span>
+              <span class="voice-switch" />
+            </button>
+            <div v-if="talkPick !== 'all'" class="voice-roster">
+              <div class="voice-roster-title">{{ talkPick === 'individual' ? '选择单呼对象' : '选择组呼成员' }}</div>
+              <button
+                v-for="p in voiceRemotePeers"
+                :key="p.key"
+                type="button"
+                class="voice-person"
+                :class="{ on: talkPick === 'individual' ? talkTargetId === p.key : talkGroupIds.includes(p.key) }"
+                @click="onVoicePerson(p.key)"
+              >
+                <span class="voice-person-av">{{ (p.name || '?').charAt(0) }}</span>
+                <span class="voice-person-name">{{ p.name }}</span>
+                <i class="ri-check-line" />
+              </button>
+              <p v-if="!voiceRemotePeers.length">还没有其他成员</p>
+            </div>
+            <button
+              v-if="talkDevice === 'radio'"
+              type="button"
+              class="voice-ptt"
+              :class="{ holding: holdingTalk || (talkFloor.duplex !== 'half' && micOn) }"
+              @pointerdown="onTalkPointerDown"
+              @pointerup="onTalkPointerUp"
+              @pointercancel="onTalkPointerUp"
+              @click="onRadioPttClick"
+            >
+              <span class="voice-ptt-ring" />
+              <span class="voice-ptt-core">
+                <i class="ri-mic-fill" />
+                <em>{{ radioPttLabel }}</em>
+              </span>
+            </button>
+            <p v-if="talkStatus" class="voice-floor">{{ talkStatus }}</p>
+          </section>
         </div>
 
         <template v-if="!isVoiceMode">
@@ -401,8 +493,18 @@
       </button>
       <div class="im-ctl-center">
         <!-- 主控：麦 / 声音 / 视频 /（桌面共享）—— 窄屏只留参会必需，其余进「更多」 -->
-        <button class="im-btn" :class="{ 'im-btn-off': !micOn }" @click="toggleMic">
-          <i :class="micOn ? 'ri-mic-line' : 'ri-mic-off-line'" /><span>{{ micOn ? '静音' : '开麦' }}</span>
+        <button
+          class="im-btn"
+          data-mic-toggle
+          type="button"
+          :disabled="talkSuppressed"
+          :class="{ 'im-btn-off': !micOn && !holdingTalk, 'im-btn-on': holdingTalk || micOn }"
+          @pointerdown="onTalkPointerDown"
+          @pointerup="onTalkPointerUp"
+          @pointercancel="onTalkPointerUp"
+          @click="onMicButtonClick"
+        >
+          <i :class="micOn || holdingTalk ? 'ri-mic-line' : 'ri-mic-off-line'" /><span>{{ micButtonLabel }}</span>
         </button>
         <button class="im-btn" :class="{ 'im-btn-off': speakerMuted }" @click="toggleSpeaker">
           <i :class="speakerMuted ? 'ri-volume-mute-line' : 'ri-volume-up-line'" /><span>{{ speakerMuted ? '开启声音' : '关闭声音' }}</span>
@@ -640,6 +742,8 @@ import {
   renameMeetingTitle,
   decideRenameTitle,
   renameSelfInMeeting,
+  postTalkFloor,
+  type TalkFloor,
 } from '@/api/meeting'
 import { getChatMessages } from '@/api/chat'
 import { ApiError, get } from '@/utils/request'
@@ -673,7 +777,7 @@ import {
   resumeRemotePlayback,
   setOutputRoute,
 } from '@/utils/playbackOutput'
-import { acquireFacingCamera, acquireMicrophoneTrack, useMediaSettings } from '@/composables/useMediaSettings'
+import { acquireFacingCamera, acquireMicrophoneTrack, micTrackAudible, micTrackMeasured, microphoneMeterRunning, primeMicrophoneMeter, useMediaSettings, wakeMicrophoneMeter } from '@/composables/useMediaSettings'
 import { useViewport } from '@/composables/useViewport'
 import { useFaceEnhancement } from '@/composables/useFaceEnhancement'
 import { useWhipPublish, describePublishError } from '@/composables/useWhipPublish'
@@ -980,9 +1084,13 @@ const playbackBlocked = ref(false)
 let deviceChangeTimer: number | null = null
 let stopPlaybackWatch: (() => void) | null = null
 
+function syncHeard(muted: boolean, sinkId: string) {
+  return syncAllRemoteAudioElements(muted, sinkId, (owner) => canHearTalkOwner(owner))
+}
+
 async function toggleSpeaker() {
   speakerMuted.value = !speakerMuted.value
-  await syncAllRemoteAudioElements(speakerMuted.value, activeSpeakerSinkId.value)
+  await syncHeard(speakerMuted.value, activeSpeakerSinkId.value)
   if (playbackBlocked.value) await unlockPlayback()
 }
 
@@ -1044,13 +1152,13 @@ async function reconcileAudioDevices(reason: 'init' | 'devicechange') {
     if (handheld) {
       activeSpeakerSinkId.value = ''
       keepLoudspeakerOnHandheld()
-      await syncAllRemoteAudioElements(speakerMuted.value, '')
+      await syncHeard(speakerMuted.value, '')
     }
     const pickedSpeaker = handheld ? null : pickPreferredSpeakerId(devs, media.prefs.value?.speakerDeviceId)
     if (pickedSpeaker?.deviceId) {
       const changed = activeSpeakerSinkId.value !== pickedSpeaker.deviceId
       activeSpeakerSinkId.value = pickedSpeaker.deviceId
-      await syncAllRemoteAudioElements(speakerMuted.value, pickedSpeaker.deviceId)
+      await syncHeard(speakerMuted.value, pickedSpeaker.deviceId)
       if (reason === 'devicechange' && changed && pickedSpeaker.avoidedHdmi) {
         ElMessage.info(`检测到音频设备变化，已自动保持本机输出（${pickedSpeaker.label || '本机扬声器'}）`)
       }
@@ -1080,7 +1188,7 @@ async function useHeadset(reason: 'plug' | 'manual' | 'quiet') {
   speakerRoute.value = 'headset'
   setOutputRoute('headset')
   activeSpeakerSinkId.value = headset.speakerId
-  await syncAllRemoteAudioElements(speakerMuted.value, headset.speakerId)
+  await syncHeard(speakerMuted.value, headset.speakerId)
   if (headset.micId) await switchMicTo(headset.micId)
   if (reason === 'plug') {
     const name = headset.speakerLabel.replace(/\s*\(.*\)\s*$/, '').trim() || '耳机'
@@ -1101,28 +1209,33 @@ async function leaveHeadset(next: 'loudspeaker' | 'earpiece') {
   }
   const builtin = pickBuiltinMicId(devs)
   if (builtin) await switchMicTo(builtin)
-  await syncAllRemoteAudioElements(speakerMuted.value, activeSpeakerSinkId.value)
+  await syncHeard(speakerMuted.value, activeSpeakerSinkId.value)
   void resumeRemotePlayback()
 }
 
 async function switchMicTo(deviceId: string) {
   if (!deviceId || !micOn.value) return
+  const stream = selfStream.value
+  // 先放开旧麦再开新麦。旧轨还占着采集时，Windows 会给新设备一条没有样本的轨，
+  // 转录读到的就是持续静音。
+  stream?.getAudioTracks().forEach((t) => {
+    stream.removeTrack(t)
+    t.stop()
+  })
   const prefs = media.effectivePrefs()
   const track = await acquireMicrophoneTrack({ ...(prefs || {}), microphoneDeviceId: deviceId } as NonNullable<typeof prefs>)
-  if (!track) return
-  const stream = selfStream.value
-  if (stream) {
-    stream.getAudioTracks().forEach((t) => {
-      stream.removeTrack(t)
-      t.stop()
-    })
-    stream.addTrack(track)
-  } else {
-    selfStream.value = new MediaStream([track])
+  if (!track) {
+    micMissing.value = true
+    ElMessage.warning('这只麦克风没有采到声音，请换一只或检查是否被占用')
+    return
   }
+  micMissing.value = false
+  if (stream) stream.addTrack(track)
+  else selfStream.value = new MediaStream([track])
+  if (selfStream.value) watchSpeaking(selfStream.value)
   try {
-    if (whipAudio.published()) await whipAudio.replaceAudioTrack(track)
-    else await publishMicrophone()
+    // 换了设备就重开音频发布。原地换轨时云端那条 RTSP 会停在静音上，转录不再出字。
+    if (canPublish.value) await publishMicrophone()
   } catch (e) {
     console.warn('[whip] 切换麦克风失败，回退重推', e)
     await publishMicrophone().catch(() => undefined)
@@ -1670,7 +1783,46 @@ const selfStyle = computed(() => ({
   transform: cameraFacing.value === 'user' && media.prefs.value?.mirrorVideo ? 'scaleX(-1)' : '',
 }))
 
-const { speakingSelf, start: startSpeaking, stop: stopSpeaking } = useSpeaking()
+const { speakingSelf, start: startSpeaking, stop: stopSpeaking } = useSpeaking((speaking) => {
+  ws.send('speaking', { speaking })
+})
+
+function watchSpeaking(stream: MediaStream | null) {
+  startSpeaking(stream, () => whipAudio.readAudioLevel())
+}
+
+let revivingMic = false
+async function reviveSilentMic() {
+  if (revivingMic || !micOn.value || !admitted.value) return
+  revivingMic = true
+  try {
+    if (!(await wakeMicrophoneMeter())) return
+    if (!micOn.value) return
+    const existing = selfStream.value?.getAudioTracks().find((t) => t.readyState === 'live')
+    // 入会时音频图往往还没醒，当时量不到样本。等用户点过页面，再把这种轨换成真有声音的。
+    if (!existing || micTrackAudible(existing) || micTrackMeasured(existing) || !microphoneMeterRunning()) return
+    const track = await ensureLiveMicTrack()
+    if (!micOn.value) {
+      if (track) track.enabled = false
+      return
+    }
+    if (!track) return
+    track.enabled = true
+    watchSpeaking(selfStream.value)
+    if (canPublish.value) await publishMicrophone()
+  } catch (e) {
+    console.warn('[mic] 静音轨重采失败', e)
+  } finally {
+    revivingMic = false
+  }
+}
+
+function onMeetingPointerDown(ev: PointerEvent) {
+  primeMicrophoneMeter()
+  const el = ev.target instanceof Element ? ev.target : null
+  if (el?.closest('[data-mic-toggle]')) return
+  void reviveSilentMic()
+}
 
 function setCanvasRef(id: string, el: HTMLCanvasElement | null) {
   if (el) {
@@ -1857,6 +2009,7 @@ function startTicker() {
 async function attachSelfMedia() {
   if (!admitted.value) return
   await media.loadPreferences()
+  const previousMicId = selfStream.value?.getAudioTracks().find((t) => t.readyState === 'live')?.getSettings?.().deviceId || ''
   const kind = resolveLaunchKind()
   // 语音/共享默认不采摄像头（cameraOff 由入会意图写入）；用户点「开启视频」会先清掉再进来。
   const audioOnly =
@@ -1906,7 +2059,7 @@ async function attachSelfMedia() {
       stageNotice.value = `${failed}${why}，本次只用${kept}入会；需要时可在下方按钮重试`
     }
   }
-  startSpeaking(stream)
+  watchSpeaking(stream)
   await pushMediaState()
   // 本地预览只证明"我采到了"，别人能不能看到取决于这条 WHIP 发布。
   // 但会议还没开始时三方不接受发布（实测预约会议回 meeting_not_running），
@@ -1938,8 +2091,11 @@ async function attachSelfMedia() {
       syncTasks.push(
         (async () => {
           try {
-            if (whipAudio.published()) await whipAudio.replaceAudioTrack(existingAudioTrack)
-            else await publishMicrophone()
+            const nextMicId = existingAudioTrack.getSettings?.().deviceId || ''
+            const switched = !!previousMicId && !!nextMicId && previousMicId !== nextMicId
+            // 同一只麦重采可以原地换轨；换成另一只时必须重开发布，否则转录仍读旧的静音流。
+            if (switched || !whipAudio.published()) await publishMicrophone()
+            else await whipAudio.replaceAudioTrack(existingAudioTrack)
           } catch (e) {
             console.warn('[whip] 原地换音轨失败，回退重推麦克风', e)
             await publishMicrophone().catch(() => {})
@@ -2005,13 +2161,24 @@ async function publishCamera(): Promise<boolean> {
 /** 保证 selfStream 上有一条 live 音轨；入会时没采到麦、或轨已 ended 时现场补采。 */
 async function ensureLiveMicTrack(): Promise<MediaStreamTrack | null> {
   const existing = selfStream.value?.getAudioTracks().find((t) => t.readyState === 'live')
-  if (existing) return existing
+  // 音频图醒了、但这条轨入会时没量到过样本：先放开再重采。旧轨还占着设备时，Windows 会给新开的麦一条全 0 的轨。
+  const replaceSilent = !!existing && !micTrackAudible(existing) && !micTrackMeasured(existing) && microphoneMeterRunning()
+  if (existing && !replaceSilent) return existing
+  if (existing) {
+    try {
+      selfStream.value?.removeTrack(existing)
+    } catch {
+      /* ignore */
+    }
+    existing.stop()
+  }
   const prefs = media.effectivePrefs()
   const micId = speakerRoute.value === 'headset' && latestHeadset?.micId
     ? latestHeadset.micId
     : prefs?.microphoneDeviceId
   const track = await acquireMicrophoneTrack(prefs ? { ...prefs, microphoneDeviceId: micId || prefs.microphoneDeviceId } : null)
   if (!track) return null
+  media.captureIssue.value = { ...media.captureIssue.value, mic: '' }
   if (!selfStream.value) {
     selfStream.value = new MediaStream([track])
   } else {
@@ -2130,6 +2297,7 @@ async function pushTelemetry() {
 }
 
 async function toggleMic() {
+  primeMicrophoneMeter()
   micOn.value = !micOn.value
   // 对齐三方 detachLocalMediaImmediately：静音=拆掉整条 audio 发布（而不是发停不掉的黑轨），
   // 解除静音=重新发布。没有 live 音轨时先补采（入会默认关麦/换机后旧 deviceId 失效都会走到这）。
@@ -2152,7 +2320,7 @@ async function toggleMic() {
       }
       track.enabled = true
       selfStream.value?.getAudioTracks().forEach((t) => (t.enabled = true))
-      startSpeaking(selfStream.value)
+      watchSpeaking(selfStream.value)
       await pushMediaState()
       if (!canPublish.value) {
         pendingSelfPublish = true
@@ -2166,6 +2334,7 @@ async function toggleMic() {
         ElMessage.warning('麦克风没有可推的音频，请检查权限或关闭占用麦克风的其它程序后重试')
       }
     } else {
+      stopSpeaking()
       selfStream.value?.getAudioTracks().forEach((t) => (t.enabled = false))
       await pushMediaState()
       await whipAudio.unpublish()
@@ -2566,6 +2735,356 @@ const voiceStagePeers = computed(() => {
   const self = joinedRows.value.find((r) => r.isSelf)
   if (remotes.length) return [...remotes, ...(self ? [self] : [])]
   return self ? [self] : []
+})
+
+type TalkScope = 'individual' | 'group' | 'all'
+type TalkDuplex = 'half' | 'full'
+type TalkDevice = 'phone' | 'terminal' | 'radio'
+const talkScope = ref<TalkScope>('all')
+const talkDuplex = ref<TalkDuplex>('full')
+const talkDevice = ref<TalkDevice>(isPhone.value || handheld ? 'phone' : 'terminal')
+const talkTargetId = ref('')
+const talkPick = ref<TalkScope>('all')
+const talkGroupIds = ref<string[]>([])
+const talkGroupOpen = ref(false)
+const talkDeviceOpen = ref(false)
+const talkForce = ref(false)
+const talkFloor = ref<TalkFloor>({ scope: 'all', duplex: 'full', audience: [], holderId: '', locked: false })
+const holdingTalk = ref(false)
+let talkGen = 0
+let talkServer = true
+let talkWarned = false
+
+const talkScopeName = computed(() => talkScope.value === 'individual' ? '单呼' : talkScope.value === 'group' ? '组呼' : '全呼')
+const talkDuplexName = computed(() => talkDuplex.value === 'half' ? '半双工' : '全双工')
+const talkDeviceMeta = computed(() => {
+  if (talkDevice.value === 'phone') return { name: '手机', icon: 'ri-smartphone-line' }
+  if (talkDevice.value === 'radio') return { name: '对讲设备', icon: 'ri-radio-2-line' }
+  return { name: '会议终端', icon: 'ri-computer-line' }
+})
+const floorIsMine = computed(() => !!talkFloor.value.holderId && talkFloor.value.holderId === myId.value)
+const talkTargetName = computed(() => voiceRemotePeers.value.find((p) => p.key === talkTargetId.value)?.name || '')
+function inTalkAudience(id: string) {
+  const floor = talkFloor.value
+  if (!floor.scope || floor.scope === 'all') return true
+  return (floor.audience || []).includes(id)
+}
+const talkSuppressed = computed(() => {
+  if (!isVoiceMode.value) return false
+  if (!inTalkAudience(myId.value)) return true
+  if (talkFloor.value.duplex !== 'half') return false
+  if (!talkFloor.value.holderId || floorIsMine.value) return false
+  return !talkForce.value || talkFloor.value.locked
+})
+const talkHoldMode = computed(() => isVoiceMode.value && talkFloor.value.duplex === 'half' && inTalkAudience(myId.value))
+const micButtonLabel = computed(() => {
+  if (!isVoiceMode.value || talkFloor.value.duplex !== 'half') {
+    if (isVoiceMode.value && !inTalkAudience(myId.value)) return '不在呼叫中'
+    return micOn.value ? '静音' : '开麦'
+  }
+  if (talkSuppressed.value) return talkFloor.value.locked ? '不可打断' : '话权占用'
+  return holdingTalk.value ? '松开结束' : '按住讲话'
+})
+const radioPttLabel = computed(() => {
+  if (talkFloor.value.duplex !== 'half') return micOn.value ? '静音' : '开麦'
+  return holdingTalk.value ? '讲话中' : '按住讲话'
+})
+const talkStatus = computed(() => {
+  if (!isVoiceMode.value) return ''
+  const floor = talkFloor.value
+  const scopeName = floor.scope === 'individual' ? '单呼' : floor.scope === 'group' ? '组呼' : '全呼'
+  const duplexName = floor.duplex === 'half' ? '半双工' : '全双工'
+  if (floor.scope !== 'all' && !inTalkAudience(myId.value)) return `当前是${scopeName}，你不在呼叫范围内`
+  if (floor.duplex === 'half') {
+    if (!floor.holderId) return talkForce.value ? `${scopeName}半双工，按住后别人不能打断` : `${scopeName}半双工，按住讲话，松开即听`
+    const name = floor.holderId === myId.value ? '我' : (ws.participants.value.find((p) => p.id === floor.holderId)?.name || '对方')
+    return floor.locked ? `${name}正在讲话，不能被打断` : `${name}正在讲话`
+  }
+  if (floor.scope === 'all') return ''
+  if (floor.scope === 'individual') {
+    const other = (floor.audience || []).find((id) => id !== myId.value)
+    const name = ws.participants.value.find((p) => p.id === other)?.name || talkTargetName.value || '对方'
+    return `与${name}${duplexName}通话`
+  }
+  return `${scopeName}${duplexName}`
+})
+
+function canHearTalkOwner(ownerId: string) {
+  if (!isVoiceMode.value) return true
+  if (!inTalkAudience(myId.value) || !inTalkAudience(ownerId)) return false
+  if (talkFloor.value.duplex === 'half') return !!talkFloor.value.holderId && ownerId === talkFloor.value.holderId
+  return true
+}
+
+function talkReason(reason?: string) {
+  if (reason === 'busy') return '有人正在讲话，暂时不能打断'
+  if (reason === 'group') return '请先勾选至少一位组呼成员'
+  if (reason === 'target') return '请先选择一位单呼对象'
+  if (reason === 'audience') return '你不在这次呼叫里'
+  if (reason === 'duplex') return '全双工直接开麦，不用抢话权'
+  return '这次没能切换呼叫'
+}
+
+function rememberTalkFloor(floor: Partial<TalkFloor> | null | undefined) {
+  const scope = floor?.scope === 'individual' || floor?.scope === 'group' || floor?.scope === 'all' ? floor.scope : 'all'
+  const duplex = floor?.duplex === 'half' || floor?.duplex === 'full' ? floor.duplex : 'full'
+  const audience = floor?.audience || []
+  talkFloor.value = {
+    scope,
+    duplex,
+    audience,
+    holderId: floor?.holderId || '',
+    locked: !!floor?.locked,
+  }
+  talkScope.value = scope
+  talkDuplex.value = duplex
+  talkPick.value = scope
+  if (scope === 'group') talkGroupIds.value = audience.filter((id) => id !== myId.value)
+  if (scope === 'individual') talkTargetId.value = audience.find((id) => id !== myId.value) || ''
+}
+
+async function sendTalk(body: { action: 'peek' | 'configure' | 'acquire' | 'release'; scope?: TalkScope; duplex?: TalkDuplex; audience?: string[]; force?: boolean }) {
+  if (!talkServer || !meetingId) return null
+  try {
+    const res = await postTalkFloor(meetingId, body)
+    if (res.data?.floor) rememberTalkFloor(res.data.floor)
+    return res.data ?? null
+  } catch {
+    talkServer = false
+    if (!talkWarned) {
+      talkWarned = true
+      ElMessage.warning('对讲服务还没更新，先保持全呼全双工')
+    }
+    talkScope.value = 'all'
+    talkDuplex.value = 'full'
+    talkFloor.value = { scope: 'all', duplex: 'full', audience: [], holderId: '', locked: false }
+    return null
+  }
+}
+
+async function silenceForFloor() {
+  holdingTalk.value = false
+  if (!micOn.value && !whipAudio.published()) return
+  micOn.value = false
+  stopSpeaking()
+  await pushMediaState()
+  await whipAudio.unpublish().catch(() => undefined)
+}
+
+async function beginTalkHold() {
+  if (!talkHoldMode.value || talkSuppressed.value || holdingTalk.value) {
+    if (talkSuppressed.value) {
+      ElMessage.warning(inTalkAudience(myId.value) ? '有人正在讲话，暂时不能打断' : '你不在这次呼叫里')
+    }
+    return
+  }
+  const gen = ++talkGen
+  holdingTalk.value = true
+  const data = await sendTalk({ action: 'acquire', force: talkForce.value })
+  if (gen !== talkGen || !holdingTalk.value) {
+    if (data?.granted) await sendTalk({ action: 'release' })
+    return
+  }
+  if (!data?.granted) {
+    holdingTalk.value = false
+    ElMessage.warning(talkReason(data?.reason))
+    return
+  }
+  await openMicForTalk()
+}
+
+async function endTalkHold() {
+  if (!holdingTalk.value) return
+  talkGen += 1
+  holdingTalk.value = false
+  await sendTalk({ action: 'release' })
+  await silenceForFloor()
+}
+
+async function openMicForTalk() {
+  primeMicrophoneMeter()
+  micOn.value = true
+  try {
+    const track = await ensureLiveMicTrack()
+    if (!track || !micOn.value) {
+      micOn.value = false
+      await sendTalk({ action: 'release' })
+      return
+    }
+    track.enabled = true
+    selfStream.value?.getAudioTracks().forEach((t) => (t.enabled = true))
+    watchSpeaking(selfStream.value)
+    await pushMediaState()
+    if (canPublish.value) await publishMicrophone()
+  } catch (e) {
+    console.warn('[talk] 开麦失败', e)
+    micOn.value = false
+    await sendTalk({ action: 'release' })
+  }
+}
+
+function onMicButtonClick() {
+  if (talkSuppressed.value) {
+    ElMessage.warning(inTalkAudience(myId.value) ? '有人正在讲话，暂时不能打断' : '你不在这次呼叫里')
+    return
+  }
+  if (!isVoiceMode.value || talkFloor.value.duplex !== 'half') void toggleMic()
+}
+
+function onRadioPttClick() {
+  if (talkFloor.value.duplex === 'half') return
+  onMicButtonClick()
+}
+
+function onTalkPointerDown(ev: PointerEvent) {
+  if (!talkHoldMode.value) return
+  ev.preventDefault()
+  const el = ev.currentTarget
+  if (el instanceof HTMLElement) el.setPointerCapture?.(ev.pointerId)
+  void beginTalkHold()
+}
+
+function onTalkPointerUp() {
+  if (!holdingTalk.value) return
+  void endTalkHold()
+}
+
+function talkAudience() {
+  if (talkScope.value === 'individual') return talkTargetId.value ? [talkTargetId.value] : []
+  if (talkScope.value === 'group') return talkGroupIds.value
+  return []
+}
+
+async function pushTalkConfig() {
+  if (talkScope.value === 'individual' && !talkTargetId.value) {
+    ElMessage.warning('请先选择一位单呼对象')
+    return false
+  }
+  if (talkScope.value === 'group' && talkGroupIds.value.length === 0) {
+    ElMessage.warning('请先勾选至少一位组呼成员')
+    return false
+  }
+  const data = await sendTalk({
+    action: 'configure',
+    scope: talkScope.value,
+    duplex: talkDuplex.value,
+    audience: talkAudience(),
+  })
+  if (!data) return false
+  if (!data.granted) {
+    ElMessage.warning(talkReason(data.reason))
+    return false
+  }
+  return true
+}
+
+async function setTalkScope(scope: TalkScope) {
+  talkPick.value = scope
+  if (scope === 'individual' && !talkTargetId.value) {
+    talkGroupOpen.value = true
+    return
+  }
+  if (scope === 'group' && talkGroupIds.value.length === 0) {
+    talkGroupIds.value = voiceRemotePeers.value.map((p) => p.key)
+    talkGroupOpen.value = true
+    if (talkGroupIds.value.length === 0) {
+      ElMessage.warning('还没有其他成员')
+      return
+    }
+  }
+  const prev = talkScope.value
+  talkScope.value = scope
+  talkGroupOpen.value = scope !== 'all'
+  const ok = await pushTalkConfig()
+  if (!ok) talkScope.value = prev
+}
+
+function setTalkDevice(device: TalkDevice) {
+  talkDevice.value = device
+  talkDeviceOpen.value = false
+}
+
+function onVoicePerson(id: string) {
+  if (talkPick.value === 'individual') {
+    void chooseTalkTarget(id)
+    return
+  }
+  void toggleTalkGroup(id, !talkGroupIds.value.includes(id))
+}
+
+async function setTalkDuplex(duplex: TalkDuplex) {
+  if ((talkScope.value === 'individual' && !talkTargetId.value) || (talkScope.value === 'group' && talkGroupIds.value.length === 0)) {
+    ElMessage.warning(talkScope.value === 'individual' ? '请先选择一位单呼对象' : '请先勾选至少一位组呼成员')
+    talkGroupOpen.value = true
+    return
+  }
+  const prev = talkDuplex.value
+  talkDuplex.value = duplex
+  const ok = await pushTalkConfig()
+  if (!ok) talkDuplex.value = prev
+}
+
+async function chooseTalkTarget(id: string) {
+  const prevId = talkTargetId.value
+  const prevScope = talkScope.value
+  talkTargetId.value = id
+  talkScope.value = 'individual'
+  talkPick.value = 'individual'
+  const ok = await pushTalkConfig()
+  if (!ok) {
+    talkTargetId.value = prevId
+    talkScope.value = prevScope
+    return
+  }
+  talkGroupOpen.value = false
+}
+
+async function toggleTalkGroup(id: string, on: boolean) {
+  const prev = talkGroupIds.value
+  const prevScope = talkScope.value
+  const next = new Set(prev)
+  if (on) next.add(id)
+  else next.delete(id)
+  talkGroupIds.value = [...next]
+  if (talkGroupIds.value.length === 0) return
+  talkScope.value = 'group'
+  talkPick.value = 'group'
+  const ok = await pushTalkConfig()
+  if (!ok) {
+    talkGroupIds.value = prev
+    talkScope.value = prevScope
+  }
+}
+
+function onTalkKeyDown(ev: KeyboardEvent) {
+  if (!isVoiceMode.value || talkDevice.value !== 'radio' || talkFloor.value.duplex !== 'half') return
+  if (ev.code !== 'Space' || ev.repeat) return
+  const target = ev.target
+  if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+  ev.preventDefault()
+  void beginTalkHold()
+}
+
+function onTalkKeyUp(ev: KeyboardEvent) {
+  if (ev.code !== 'Space' || !holdingTalk.value) return
+  ev.preventDefault()
+  void endTalkHold()
+}
+
+watch(talkFloor, () => {
+  const floor = talkFloor.value
+  const outsider = isVoiceMode.value && floor.scope !== 'all' && !inTalkAudience(myId.value)
+  const lostFloor = isVoiceMode.value && floor.duplex === 'half' && floor.holderId !== myId.value
+  if ((outsider || lostFloor) && (micOn.value || whipAudio.published() || holdingTalk.value)) void silenceForFloor()
+  void syncHeard(speakerMuted.value, activeSpeakerSinkId.value)
+}, { deep: true })
+
+ws.onTalk((floor) => {
+  rememberTalkFloor(floor)
+})
+
+watch([isVoiceMode, admitted], ([voice, ready]) => {
+  if (voice && ready) void sendTalk({ action: 'peek' })
 })
 
 const kindBadge = computed(() => {
@@ -3018,7 +3537,8 @@ async function attachAudioLeg(s: StreamVo, engine: MediaPlayer) {
   })
   if (whep) {
     audioPlayers.set(s.id, whep)
-    whep.element.muted = speakerMuted.value
+    whep.element.dataset.ownerId = s.ownerId
+    whep.element.muted = speakerMuted.value || !canHearTalkOwner(s.ownerId)
     if (activeSpeakerSinkId.value) {
       void applySinkIdToElement(whep.element, activeSpeakerSinkId.value)
     }
@@ -3496,6 +4016,9 @@ watch(canPublish, (ok) => {
 })
 
 onMounted(() => {
+  window.addEventListener('pointerdown', onMeetingPointerDown, true)
+  window.addEventListener('keydown', onTalkKeyDown)
+  window.addEventListener('keyup', onTalkKeyUp)
   installPlaybackUnlock()
   if (handheld) setOutputRoute('loudspeaker')
   stopPlaybackWatch = onPlaybackBlocked((blocked) => { playbackBlocked.value = blocked })
@@ -3517,6 +4040,9 @@ onMounted(() => {
   })
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', onMeetingPointerDown, true)
+  window.removeEventListener('keydown', onTalkKeyDown)
+  window.removeEventListener('keyup', onTalkKeyUp)
   stopPlaybackWatch?.()
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   navigator.mediaDevices?.removeEventListener?.('devicechange', onMediaDeviceChange)
@@ -4199,17 +4725,261 @@ onBeforeUnmount(() => {
     var(--bg-dark);
 }
 .voice-stage {
-  width: min(720px, 92%);
+  width: min(760px, 94%);
   margin: auto;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: min(62vh, 520px);
+  gap: 18px;
+}
+.voice-console {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 18px;
+  color: #e8eefc;
+  background:
+    linear-gradient(180deg, rgba(28, 40, 64, 0.94), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(166, 190, 255, 0.16);
+  box-shadow: 0 18px 48px rgba(2, 8, 23, 0.38);
+}
+.voice-console-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.voice-console-kicker {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #93a4c4;
+}
+.voice-console-head strong {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+.voice-device { position: relative; }
+.voice-device-btn,
+.voice-device-menu button,
+.voice-choice,
+.voice-duplex button,
+.voice-lock,
+.voice-person,
+.voice-ptt {
+  font: inherit;
+}
+.voice-device-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px 0 12px;
+  border: 1px solid rgba(166, 190, 255, 0.2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #d7e2f8;
+  cursor: pointer;
+}
+.voice-device-btn i:first-child { color: #8eb4ff; }
+.voice-device-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 5;
+  width: 232px;
+  padding: 6px;
+  border-radius: 14px;
+  background: #121a2b;
+  border: 1px solid rgba(166, 190, 255, 0.16);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.35);
+}
+.voice-device-menu button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #e8eefc;
+  text-align: left;
+  cursor: pointer;
+}
+.voice-device-menu button i {
+  width: 28px;
+  font-size: 18px;
+  text-align: center;
+  color: #8eb4ff;
+}
+.voice-device-menu button span { display: flex; flex-direction: column; gap: 1px; font-size: 13px; }
+.voice-device-menu button small { color: #93a4c4; font-size: 11px; }
+.voice-device-menu button.on,
+.voice-device-menu button:hover { background: rgba(47, 107, 255, 0.18); }
+.voice-choice-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.voice-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 78px;
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #d5def0;
+  cursor: pointer;
+}
+.voice-choice i { font-size: 18px; color: #8eb4ff; }
+.voice-choice span { font-size: 14px; font-weight: 650; }
+.voice-choice small { color: #93a4c4; font-size: 11px; }
+.voice-choice.on {
+  border-color: transparent;
+  background: linear-gradient(180deg, #3b82f6, #165dff);
+  color: #fff;
+  box-shadow: 0 8px 18px rgba(22, 93, 255, 0.32);
+}
+.voice-choice.on i,
+.voice-choice.on small { color: rgba(255, 255, 255, 0.86); }
+.voice-duplex {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.voice-duplex button {
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #b7c3da;
+  cursor: pointer;
+}
+.voice-duplex button i { margin-right: 4px; }
+.voice-duplex button.on { background: #fff; color: #12315f; font-weight: 650; }
+.voice-lock {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: transparent;
+  color: #d5def0;
+  text-align: left;
+  cursor: pointer;
+}
+.voice-lock > i { color: #8eb4ff; }
+.voice-lock span:nth-child(2) { display: flex; flex-direction: column; flex: 1; }
+.voice-lock strong { font-size: 13px; font-weight: 650; }
+.voice-lock small { color: #93a4c4; font-size: 11px; }
+.voice-switch {
+  width: 36px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  position: relative;
+}
+.voice-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.16s ease;
+}
+.voice-lock.on { border-color: rgba(77, 139, 255, 0.45); }
+.voice-lock.on .voice-switch { background: #165dff; }
+.voice-lock.on .voice-switch::after { transform: translateX(14px); }
+.voice-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 168px;
+  overflow: auto;
+}
+.voice-roster-title { font-size: 12px; color: #93a4c4; }
+.voice-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #e8eefc;
+  cursor: pointer;
+}
+.voice-person-av {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(47, 107, 255, 0.28);
+  font-size: 12px;
+}
+.voice-person-name { flex: 1; text-align: left; font-size: 13px; }
+.voice-person .ri-check-line { opacity: 0; color: #8eb4ff; }
+.voice-person.on { background: rgba(47, 107, 255, 0.2); }
+.voice-person.on .ri-check-line { opacity: 1; }
+.voice-roster p { margin: 0; font-size: 12px; color: #93a4c4; }
+.voice-floor {
+  margin: 0;
+  font-size: 12px;
+  color: #b7c6e4;
+  text-align: center;
+}
+.voice-ptt {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  margin: 4px auto 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.voice-ptt-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(142, 180, 255, 0.45);
+}
+.voice-ptt-core {
+  position: absolute;
+  inset: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 50%;
+  color: #fff;
+  background: radial-gradient(circle at 50% 35%, #4c8dff, #165dff 62%, #0f49c8);
+  box-shadow: inset 0 -8px 14px rgba(0, 0, 0, 0.18), 0 10px 20px rgba(22, 93, 255, 0.35);
+}
+.voice-ptt-core i { font-size: 22px; }
+.voice-ptt-core em { font-style: normal; font-size: 12px; font-weight: 650; }
+.voice-ptt.holding .voice-ptt-ring { border-color: rgba(255, 120, 120, 0.7); }
+.voice-ptt.holding .voice-ptt-core {
+  background: radial-gradient(circle at 50% 35%, #ff8b8b, #f53f3f 64%, #c81e1e);
+  box-shadow: inset 0 -8px 14px rgba(0, 0, 0, 0.18), 0 10px 20px rgba(245, 63, 63, 0.35);
 }
 .voice-orbit {
   position: relative;
   width: 100%;
-  min-height: 420px;
+  min-height: 280px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4346,9 +5116,30 @@ onBeforeUnmount(() => {
 }
 .voice-waiting span {
   display: block;
-  margin-top: 6px;
+  margin-top: 4px;
   font-size: 13px;
   color: var(--text-muted);
+}
+/* 还没有对方时，云、自己、等待文案按纵列排开，避免都叠在舞台正中。 */
+.voice-orbit:not(.has-peer) {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  min-height: 0;
+  padding: 8px 16px 0;
+  gap: 10px;
+}
+.voice-orbit:not(.has-peer) .voice-cloud {
+  position: static;
+  transform: none;
+  width: 88px;
+  height: 88px;
+}
+.voice-orbit:not(.has-peer) .voice-cloud-ic { font-size: 30px; }
+.voice-orbit:not(.has-peer) .voice-peer { min-width: 0; padding: 0; }
+.voice-orbit:not(.has-peer) .voice-waiting {
+  position: static;
+  transform: none;
+  margin-top: 2px;
 }
 .im-btn-primary-share {
   background: var(--primary);
@@ -4499,6 +5290,8 @@ onBeforeUnmount(() => {
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
 }
+.im-root.is-phone .voice-console { padding: 12px; }
+.im-root.is-phone .voice-choice { min-height: 68px; padding: 10px; }
 .im-root.is-phone .im-ctl-center::-webkit-scrollbar { display: none; }
 .im-root.is-phone .im-btn {
   min-width: 56px;
@@ -4527,13 +5320,17 @@ onBeforeUnmount(() => {
   width: auto;
   max-width: none;
 }
-.im-root.is-phone .voice-orbit {
-  min-height: min(58vh, 420px);
+.im-root.is-phone .voice-orbit.has-peer {
+  min-height: min(46vh, 360px);
   padding: 32px 12px 24px;
   gap: 20px;
 }
-.im-root.is-phone .voice-cloud {
+.im-root.is-phone .voice-orbit.has-peer .voice-cloud {
   transform: translate(-50%, -52%) scale(0.88);
+}
+.im-root.is-phone .voice-orbit:not(.has-peer) {
+  min-height: 0;
+  padding: 4px 12px 0;
 }
 
 /* 手机：成员 / 聊天 / 传输状态 → 底部抽屉，不抢画面宽度 */

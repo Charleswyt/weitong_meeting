@@ -181,11 +181,16 @@ onClientPrefsChange((p) => {
   if (typeof document !== 'undefined') applySpeakerVolume(p.speakerVolume)
 })
 
-export async function syncAllRemoteAudioElements(muted: boolean, sinkId: string): Promise<void> {
+export async function syncAllRemoteAudioElements(
+  muted: boolean,
+  sinkId: string,
+  hear?: (ownerId: string) => boolean,
+): Promise<void> {
   const els = Array.from(document.querySelectorAll('audio'))
   const vol = getSpeakerVolume() / 100
   for (const el of els) {
-    el.muted = muted
+    const owner = el.dataset.ownerId || ''
+    el.muted = muted || (!!hear && !!owner && !hear(owner))
     el.volume = vol
     if (sinkId) await applySinkIdToElement(el, sinkId)
   }

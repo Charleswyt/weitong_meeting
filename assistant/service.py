@@ -86,6 +86,8 @@ class App:
             sqlite3.connect(self.root / "assistant.db", timeout=10)
         ) as c:
             c.row_factory = sqlite3.Row
+            c.execute("PRAGMA busy_timeout=5000")
+            c.execute("PRAGMA journal_mode=WAL").fetchone()
             with c:
                 yield c
 

@@ -61,6 +61,33 @@ func canControlExternalRoom(state *thirdparty.MeetingResponse, participantId str
 	return false
 }
 
+// Talk 语音对讲话权。房间内任何已入会的人都可以申请或放开，服务端决定是否允许打断。
+func (c *Controller) Talk(r *ghttp.Request) {
+	var req v1.MeetingTalkReq
+	if err := r.Parse(&req); err != nil {
+		response.FailValidate(r, err)
+		return
+	}
+	cu := c.callerOf(r)
+	sess, joined := c.registry.Session(req.Id, cu.UserId)
+	if !joined || sess.ParticipantId == "" {
+		response.FailNotInMeeting(r, "你尚未加入这场会议")
+		return
+	}
+	floor, granted, reason := websocket.DefaultHub.ApplyTalk(req.Id, sess.ParticipantId, websocket.TalkCommand{
+		Action:   req.Action,
+		Scope:    req.Scope,
+		Duplex:   req.Duplex,
+		Audience: req.Audience,
+		Force:    req.Force,
+	})
+	response.Ok(r, g.Map{
+		"granted": granted,
+		"reason":  reason,
+		"floor":   floor,
+	})
+}
+
 // MuteAll 主持人一键全员静音：向房间内所有其他参会人广播 mute_all 事件。
 func (c *Controller) MuteAll(r *ghttp.Request) {
 	var req v1.MeetingMuteAllReq

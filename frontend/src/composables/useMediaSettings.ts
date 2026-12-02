@@ -348,16 +348,43 @@ export function useMediaSettings() {
     stopPreview()
     bgBlurNotice.value = ''
     const audioOnly = !!opts?.audioOnly
+    const prefsNow = effectivePrefs()
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: buildAudioConstraints(effectivePrefs()),
-        video: audioOnly ? false : buildVideoConstraints(effectivePrefs()),
-      })
+      // 麦克风单独开。和摄像头绑在同一次 getUserMedia 里时，Windows 上指定任意已检测到的
+      // 麦克风会返回一条 live、但样本全是 0 的音轨，云端转录就一直判成没有声音。
+      const audioTrack = await acquireMicrophoneTrack(prefsNow)
+      let videoTracks: MediaStreamTrack[] = []
+      let videoError: unknown = null
+      if (!audioOnly) {
+        try {
+          const videoStream = await navigator.mediaDevices.getUserMedia({
+            video: buildVideoConstraints(prefsNow),
+            audio: false,
+          })
+          videoTracks = videoStream.getVideoTracks()
+        } catch (e) {
+          videoError = e
+          try {
+            const videoStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+            videoTracks = videoStream.getVideoTracks()
+            videoError = null
+          } catch (e2) {
+            videoError = e2
+          }
+        }
+      }
+      if (!audioTrack && videoTracks.length === 0) {
+        throw videoError || lastMicOpenError || new DOMException('没有可用的麦克风', 'NotFoundError')
+      }
+      const stream = new MediaStream([...videoTracks, ...(audioTrack ? [audioTrack] : [])])
       permissionGranted.value = true
       // 成功一次就要把上一次的失败文案清掉：error 是跨页面复用的单例，
       // 预检页失败、换个设备重试成功后，会中页还会把那句「未获得摄像头/麦克风权限」当成现状显示出来。
       error.value = ''
-      captureIssue.value = { camera: audioOnly ? '未开启' : '', mic: '' }
+      captureIssue.value = {
+        camera: audioOnly ? '未开启' : videoTracks.length ? '' : shortCaptureIssue(videoError),
+        mic: audioTrack ? '' : shortCaptureIssue(lastMicOpenError),
+      }
       await enumerateDevices()
       keepLoudspeakerOnHandheld()
       if (prefs.value) prefs.value = await bindDevicesToThisMachine(prefs.value)
@@ -541,7 +568,7 @@ function shortCaptureIssue(e: any): string {
 /**
  * 合并采集失败后的逐台补救：**串行**各采一路，采到的留下、采不到的记下短词原因。
  * 返回的流里只有真正采到的那些轨 —— 调用方要按轨道实有与否决定意图位，不能假设两路都在。
- * 偏好里的 deviceId 只作 ideal；失败再退到「系统默认设备」，避免换机/手机上 exact 钉死旧 id。
+ * 麦克风先按用户指定的设备采；采不到或拿到静音轨时再退到系统默认设备。
  */
 async function captureAvailableLegs(p: UserSettingsVo | null): Promise<{
   stream: MediaStream | null
@@ -568,25 +595,89 @@ async function captureAvailableLegs(p: UserSettingsVo | null): Promise<{
     }
   }
   await one('camera', { video: buildVideoConstraints(p) }, { video: true })
-  await one(
-    'mic',
-    { audio: buildAudioConstraints(p) },
-    { audio: buildAudioConstraints(null) },
-  )
+  const mic = await acquireMicrophoneTrack(p)
+  if (mic) tracks.push(mic)
+  else issue.mic = shortCaptureIssue(lastMicOpenError)
   keepLoudspeakerOnHandheld()
   return { stream: tracks.length ? new MediaStream(tracks) : null, issue }
 }
 
+function pinnedMicId(id?: string | null): string {
+  // 「default / communications」不是一只真实麦克风。拿它们去钉设备时，
+  // Chrome 会开出一条没有样本的轨。
+  if (!id || id === 'default' || id === 'communications') return ''
+  return id
+}
+
+let meterCtx: AudioContext | null = null
+const audibleMics = new WeakSet<MediaStreamTrack>()
+const measuredMics = new WeakSet<MediaStreamTrack>()
+
+function audioContextCtor(): typeof AudioContext | null {
+  if (typeof window === 'undefined') return null
+  return window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext || null
+}
+
+/** 在点击的同步段唤醒音频图。等过了 await 再 resume，浏览器会拒绝，分析读数就一直是静音。 */
+export function primeMicrophoneMeter() {
+  const Ctor = audioContextCtor()
+  if (!Ctor) return
+  if (!meterCtx || meterCtx.state === 'closed') {
+    try {
+      meterCtx = new Ctor()
+    } catch {
+      return
+    }
+  }
+  if (meterCtx.state === 'suspended') void meterCtx.resume().catch(() => undefined)
+}
+
+export function sharedMicrophoneMeter(): AudioContext | null {
+  primeMicrophoneMeter()
+  return meterCtx
+}
+
+export function microphoneMeterRunning(): boolean {
+  return meterCtx?.state === 'running'
+}
+
+/** 等音频图真正跑起来。resume 是异步的，刚调用时 state 往往还是 suspended。 */
+export async function wakeMicrophoneMeter(): Promise<boolean> {
+  primeMicrophoneMeter()
+  if (!meterCtx) return false
+  if (meterCtx.state !== 'running') {
+    try {
+      await meterCtx.resume()
+    } catch {
+      /* 没有用户手势时会被拒绝 */
+    }
+  }
+  return meterCtx.state === 'running'
+}
+
+export function micTrackAudible(track: MediaStreamTrack | null | undefined): boolean {
+  return !!track && audibleMics.has(track)
+}
+
+/** 已经量过、确定没有噪声底的轨。量不到（音频图还没醒）的不算。 */
+export function micTrackMeasured(track: MediaStreamTrack | null | undefined): boolean {
+  return !!track && measuredMics.has(track)
+}
+
 function buildAudioConstraints(p: UserSettingsVo | null): MediaTrackConstraints {
-  // deviceId 用 ideal 不用 exact：换浏览器/手机/拔插耳机后旧 id 会让整路麦采不到，
-  // 开麦时只能看到「没有可推的音频」—— 同网 PC/手机同时复现就是这条。
+  const id = pinnedMicId(p?.microphoneDeviceId)
+  // deviceId 用 ideal：exact 会在设备号过期时直接让开麦失败。
+  // 回声消除、降噪、自动增益也只用 ideal。写成必选布尔值时，Windows 上指定麦克风
+  // 会交回一条没有样本的轨，转录就一直认为没有声音。不强制单声道。
   return {
-    ...(p?.microphoneDeviceId ? { deviceId: { ideal: p.microphoneDeviceId } } : {}),
-    echoCancellation: true,
-    noiseSuppression: p?.noiseSuppression ?? true,
-    autoGainControl: p?.autoGain ?? true,
+    ...(id ? { deviceId: { ideal: id } } : {}),
+    echoCancellation: { ideal: true },
+    noiseSuppression: { ideal: p?.noiseSuppression ?? true },
+    autoGainControl: { ideal: p?.autoGain ?? true },
   }
 }
+
+let lastMicOpenError: unknown = null
 
 function buildVideoConstraints(p: UserSettingsVo | null): MediaTrackConstraints {
   const video: MediaTrackConstraints = {}
@@ -644,12 +735,87 @@ export async function acquireFacingCamera(
   }
 }
 
+function audioAttempts(p: UserSettingsVo | null): Array<MediaTrackConstraints | boolean> {
+  const id = pinnedMicId(p?.microphoneDeviceId)
+  // 先按设置页试麦的宽松约束开：只点设备、不写处理开关。
+  // 处理开关写成约束时，Windows 上指定任意一只已检测到的麦克风，会交回一条 live 但全是 0 的轨。
+  const bare: MediaTrackConstraints | boolean = id ? { deviceId: { ideal: id } } : true
+  const raw: MediaTrackConstraints = {
+    ...(id ? { deviceId: { ideal: id } } : {}),
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+  }
+  const seen = new Set<string>()
+  return [bare, raw, buildAudioConstraints(p), true].filter((item) => {
+    const key = JSON.stringify(item)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/**
+ * 读这条轨有没有样本。返回 null 表示音频图还没跑起来，量不到，不能据此把轨丢掉。
+ * 只量克隆。推流用的原轨一旦进了 AudioContext，回声消除会把说话声消掉。
+ */
+async function micSamplePeak(track: MediaStreamTrack): Promise<number | null> {
+  const monitor = track.clone()
+  try {
+    return await readMicPeak(monitor)
+  } finally {
+    monitor.stop()
+  }
+}
+
+async function readMicPeak(track: MediaStreamTrack): Promise<number | null> {
+  primeMicrophoneMeter()
+  const ctx = meterCtx
+  if (!ctx) return null
+  if (ctx.state !== 'running') {
+    try {
+      await ctx.resume()
+    } catch {
+      /* 没有用户手势时 resume 会被拒绝 */
+    }
+  }
+  if (ctx.state !== 'running') return null
+  const source = ctx.createMediaStreamSource(new MediaStream([track]))
+  const analyser = ctx.createAnalyser()
+  analyser.fftSize = 512
+  const mute = ctx.createGain()
+  mute.gain.value = 0
+  source.connect(analyser)
+  analyser.connect(mute)
+  mute.connect(ctx.destination)
+  const buf = new Uint8Array(analyser.fftSize)
+  const deadline = performance.now() + 360
+  let peak = 0
+  try {
+    while (performance.now() < deadline) {
+      analyser.getByteTimeDomainData(buf)
+      for (let i = 0; i < buf.length; i++) {
+        const delta = Math.abs(buf[i] - 128)
+        if (delta > peak) peak = delta
+      }
+      if (peak >= 2) break
+      await new Promise((resolve) => window.setTimeout(resolve, 40))
+    }
+  } finally {
+    source.disconnect()
+    analyser.disconnect()
+    mute.disconnect()
+  }
+  return peak
+}
+
 /** 仅补采麦克风（开麦时若流里没有 live 音轨）。不碰已有画面轨。 */
 export async function acquireMicrophoneTrack(
   p: UserSettingsVo | null,
 ): Promise<MediaStreamTrack | null> {
   if (!navigator.mediaDevices?.getUserMedia) return null
-  const tryOnce = async (constraints: MediaTrackConstraints) => {
+  lastMicOpenError = null
+  const tryOnce = async (constraints: MediaTrackConstraints | boolean) => {
     const s = await navigator.mediaDevices.getUserMedia({ audio: constraints, video: false })
     const t = s.getAudioTracks()[0]
     if (!t) {
@@ -657,23 +823,44 @@ export async function acquireMicrophoneTrack(
       return null
     }
     // 其它轨（若有）停掉，只交出这一条给调用方挂进现有流。
+    // 不能用 track.muted 丢弃：刚打开的麦克风在出声前就是 muted，丢掉后开麦会报采集失败。
     s.getTracks().forEach((x) => {
       if (x !== t) x.stop()
     })
     return t
   }
-  try {
-    const track = await tryOnce(buildAudioConstraints(p))
-    keepLoudspeakerOnHandheld()
-    return track
-  } catch {
+  const attempts = audioAttempts(p)
+  let fallback: MediaStreamTrack | null = null
+  for (const constraints of attempts) {
     try {
-      const track = await tryOnce(buildAudioConstraints(null))
-      keepLoudspeakerOnHandheld()
-      return track
-    } catch (e: any) {
-      console.warn('[media] 补采麦克风失败', e?.name, e?.message)
-      return null
+      const track = await tryOnce(constraints)
+      if (!track) continue
+      const peak = await micSamplePeak(track)
+      if (peak === null) {
+        keepLoudspeakerOnHandheld()
+        lastMicOpenError = null
+        return track
+      }
+      measuredMics.add(track)
+      if (peak >= 2) {
+        audibleMics.add(track)
+        keepLoudspeakerOnHandheld()
+        lastMicOpenError = null
+        fallback?.stop()
+        return track
+      }
+      fallback?.stop()
+      fallback = track
+    } catch (e) {
+      lastMicOpenError = e
     }
   }
+  if (fallback) {
+    keepLoudspeakerOnHandheld()
+    lastMicOpenError = null
+    return fallback
+  }
+  const err = lastMicOpenError as { name?: string; message?: string } | null
+  console.warn('[media] 补采麦克风失败', err?.name, err?.message)
+  return null
 }

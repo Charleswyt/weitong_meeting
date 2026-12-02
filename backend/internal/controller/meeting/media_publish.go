@@ -21,6 +21,7 @@ import (
 	"cloud-conference-backend/internal/service"
 	"cloud-conference-backend/internal/service/thirdparty"
 	"cloud-conference-backend/internal/session"
+	"cloud-conference-backend/internal/websocket"
 )
 
 // CreatePublication 替本端向上游登记一次发布，并把三方签发的 whipUrl 留在服务端，
@@ -43,6 +44,18 @@ func (c *Controller) CreatePublication(r *ghttp.Request) {
 		return
 	}
 	c.registry.Touch(req.Id, userId)
+	if req.MediaKind == "audio" {
+		if ok, reason := websocket.DefaultHub.AllowsMic(req.Id, sess.ParticipantId); !ok {
+			msg := "现在不能开麦"
+			if reason == "audience" {
+				msg = "你不在这次呼叫里"
+			} else if reason == "busy" {
+				msg = "有人正在讲话，暂时不能开麦"
+			}
+			response.Fail(r, msg)
+			return
+		}
+	}
 
 	endpointType, deviceID := service.JoinEndpoint(r.Context())
 	sourceType, sourceDeviceID := publicationSourceType(req.MediaKind, endpointType, deviceID)

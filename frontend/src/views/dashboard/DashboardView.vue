@@ -486,6 +486,13 @@
       @join="handleJoin"
       @schedule="openSchedule"
     />
+    <MeetingAssistant
+      v-if="minutesMeeting"
+      v-model="minutesOpen"
+      initial-tab="minutes"
+      :meeting-id="Number(minutesMeeting.id)"
+      :number="String(minutesMeeting.meetingNo || '')"
+    />
   </div>
 </template>
 
@@ -495,6 +502,7 @@ import { useRouter } from "vue-router";
 import { useViewport } from "@/composables/useViewport";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ScheduleMeetingDialog from "@/components/dialogs/ScheduleMeetingDialog.vue";
+import MeetingAssistant from "@/components/meeting/MeetingAssistant.vue";
 import JoinMeetingDialog from "@/components/dialogs/JoinMeetingDialog.vue";
 import InterviewRoomDialog from "@/components/dialogs/InterviewRoomDialog.vue";
 import MyScheduleDialog from "@/components/dialogs/MyScheduleDialog.vue";
@@ -527,7 +535,7 @@ import {
   guardSingleActiveMeeting,
 } from "@/utils/startMeeting";
 import { formatMeetingNo } from "@/utils/meetingNo";
-import { fetchGeoWeather } from "@/utils/geoWeather";
+import { fetchGeoWeather, type GeoWeather } from "@/utils/geoWeather";
 
 const router = useRouter();
 const { isPhone } = useViewport();
@@ -771,9 +779,11 @@ function openPlayback(m: MeetingVo) {
   if (!m.thirdPartyMeetingId) return;
   router.push(`/recordings/play/${encodeURIComponent(m.thirdPartyMeetingId)}`);
 }
+const minutesMeeting = ref<MeetingVo | null>(null);
+const minutesOpen = ref(false);
 function openMinutes(m: MeetingVo) {
-  // 产品尚未接纪要服务：有标志时仍落到同场回放，避免空按钮。
-  openPlayback(m);
+  minutesMeeting.value = m;
+  minutesOpen.value = true;
 }
 
 function isJoined(m: MeetingVo) {
@@ -967,8 +977,29 @@ function scheduleStatusPoll() {
   }, STATUS_POLL_MS);
 }
 
+function applyGeoWeather(g: GeoWeather) {
+  placeLine.value = g.place;
+  weatherLine.value = g.weather;
+  sunriseLine.value = g.sunrise;
+  sunsetLine.value = g.sunset;
+  windLine.value = [g.windDirection, g.windScale].filter(Boolean).join(" ");
+}
+
+/** IP 未变时直接命中缓存；换网或回到页面时若公网 IP 变了，会重拉地点、天气和日出日落。 */
+function refreshGeoWeather() {
+  if (!weatherAbort || weatherAbort.signal.aborted) {
+    weatherAbort = new AbortController();
+  }
+  const signal = weatherAbort.signal;
+  void fetchGeoWeather(signal).then((g) => {
+    if (signal.aborted) return;
+    applyGeoWeather(g);
+  });
+}
+
 function onHomeVisibilityChange() {
   if (document.visibilityState === "visible") {
+    refreshGeoWeather();
     if (hasLiveOrPendingMeetings()) {
       void load(true).finally(() => scheduleStatusPoll());
     }
@@ -978,22 +1009,21 @@ function onHomeVisibilityChange() {
   }
 }
 
+function onNetworkOnline() {
+  refreshGeoWeather();
+}
+
 onMounted(() => {
   getDict(DICT.meetingStatus);
   void load().finally(() => scheduleStatusPoll());
   document.addEventListener("visibilitychange", onHomeVisibilityChange);
-  weatherAbort = new AbortController();
-  void fetchGeoWeather(weatherAbort.signal).then((g) => {
-    placeLine.value = g.place;
-    weatherLine.value = g.weather;
-    sunriseLine.value = g.sunrise;
-    sunsetLine.value = g.sunset;
-    windLine.value = [g.windDirection, g.windScale].filter(Boolean).join(" ");
-  });
+  window.addEventListener("online", onNetworkOnline);
+  refreshGeoWeather();
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", onHomeVisibilityChange);
+  window.removeEventListener("online", onNetworkOnline);
   if (statusPollTimer !== null) {
     window.clearTimeout(statusPollTimer);
     statusPollTimer = null;

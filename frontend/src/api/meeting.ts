@@ -117,6 +117,33 @@ export function kickParticipant(meetingId: number, participantId: string) {
   return post(`/api/v1/meetings/${meetingId}/kick`, { participantId })
 }
 
+export interface TalkFloor {
+  scope: string
+  duplex: string
+  audience: string[]
+  holderId: string
+  locked: boolean
+}
+
+export interface TalkResult {
+  granted: boolean
+  reason?: string
+  floor: TalkFloor
+}
+
+export function postTalkFloor(
+  meetingId: number,
+  body: {
+    action: 'peek' | 'configure' | 'acquire' | 'release'
+    scope?: string
+    duplex?: string
+    audience?: string[]
+    force?: boolean
+  },
+) {
+  return post<TalkResult>(`/api/v1/meetings/${meetingId}/talk`, body, { silent: true })
+}
+
 export function renameMeetingTitle(meetingId: number, title: string) {
   return post<{ applied: boolean; pending: boolean; requestId?: string; title: string }>(
     `/api/v1/meetings/${meetingId}/title`,

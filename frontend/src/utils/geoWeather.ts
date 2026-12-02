@@ -1,5 +1,6 @@
 /**
  * 基于公网 IP 解析地点，再用 Open-Meteo 取当前气温、风力风向与今日日出日落（均免费、免 key）。
+ * 公网 IP 与上次成功结果不同时，忽略 1 小时缓存，重拉地点、天气和日出日落。
  * 失败时返回空串，调用方自行隐藏，不造假城市/天气。
  */
 
@@ -83,104 +84,169 @@ function placeOf(city?: string, region?: string): string {
 }
 
 const CACHE_KEY = 'wt.geoWeather.v1'
-const CACHE_TTL_MS = 60 * 60 * 1000 // 1 小时内只刷新一次，避免频繁调用公网接口
+const CACHE_TTL_MS = 60 * 60 * 1000 // IP 未变时 1 小时内只刷新一次，避免频繁调用公网接口
 const FAIL_COOLDOWN_KEY = 'wt.geoWeather.lastAttempt'
+const ATTEMPT_IP_KEY = 'wt.geoWeather.lastAttemptIp'
 let inflightPromise: Promise<GeoWeather> | null = null
 
-function readLastAttempt(): number {
+type GeoCache = { ts: number; ip: string; data: GeoWeather }
+
+function sameIp(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
+function ipText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function isAbort(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : err instanceof Error && err.name === 'AbortError'
+}
+
+function readLastAttempt(): { ts: number; ip: string } {
   try {
-    return Number(window.localStorage.getItem(FAIL_COOLDOWN_KEY) || '0') || 0
+    return {
+      ts: Number(window.localStorage.getItem(FAIL_COOLDOWN_KEY) || '0') || 0,
+      ip: window.localStorage.getItem(ATTEMPT_IP_KEY) || '',
+    }
   } catch {
-    return 0
+    return { ts: 0, ip: '' }
   }
 }
 
-function markAttemptNow() {
+function markAttemptNow(ip: string) {
   try {
     window.localStorage.setItem(FAIL_COOLDOWN_KEY, String(Date.now()))
+    window.localStorage.setItem(ATTEMPT_IP_KEY, ip)
   } catch {
     /* ignore */
   }
 }
 
-function readCache(): { ts: number; data: GeoWeather } | null {
+/** IP 未变时沿用 1 小时冷却；换了 IP 则立刻允许再拉一次，同一个新 IP 失败后仍冷却。 */
+function shouldCooldown(currentIp: string, ipChanged: boolean): boolean {
+  const last = readLastAttempt()
+  if (Date.now() - last.ts >= CACHE_TTL_MS) return false
+  if (!ipChanged) return true
+  return Boolean(currentIp && last.ip && sameIp(currentIp, last.ip))
+}
+
+function readCache(): GeoCache | null {
   try {
     const raw = window.localStorage.getItem(CACHE_KEY)
     if (!raw) return null
-    const parsed = JSON.parse(raw) as { ts?: number; data?: GeoWeather }
+    const parsed = JSON.parse(raw) as { ts?: number; ip?: unknown; data?: GeoWeather }
     if (!parsed?.data || typeof parsed.ts !== 'number') return null
     if (!parsed.data.place && !parsed.data.weather) return null
-    return { ts: parsed.ts, data: parsed.data }
+    return { ts: parsed.ts, ip: ipText(parsed.ip), data: parsed.data }
   } catch {
     return null
   }
 }
 
-function writeCache(data: GeoWeather) {
+function writeCache(data: GeoWeather, ip: string) {
   if (!data.place && !data.weather) return
   try {
-    window.localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data }))
+    window.localStorage.setItem(
+      CACHE_KEY,
+      JSON.stringify({ ts: Date.now(), ip, data }),
+    )
   } catch {
     /* ignore storage errors */
   }
 }
 
+/** 只取公网 IP，不消耗地理编码额度。探测失败返回空串，调用方按「未能确认是否变化」处理。 */
+async function detectPublicIp(signal?: AbortSignal): Promise<string> {
+  const sources = [
+    'https://api.ipify.org?format=json',
+    'https://get.geojs.io/v1/ip.json',
+  ]
+  for (const url of sources) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    try {
+      const data = await fetch(url, { signal }).then((r) => r.json())
+      const ip = ipText(data?.ip)
+      if (ip) return ip
+    } catch (err) {
+      if (signal?.aborted || isAbort(err)) {
+        throw err instanceof Error ? err : new DOMException('Aborted', 'AbortError')
+      }
+    }
+  }
+  return ''
+}
+
 export async function fetchGeoWeather(signal?: AbortSignal): Promise<GeoWeather> {
   const cached = readCache()
-  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+  let currentIp = ''
+  try {
+    currentIp = await detectPublicIp(signal)
+  } catch (err) {
+    if (signal?.aborted || isAbort(err)) return cached?.data ?? { ...EMPTY }
+    currentIp = ''
+  }
+
+  // 只和上次成功写入的 IP 比。缓存里还没有 IP 时另记一笔，补拉一次把 IP 和地点绑在一起。
+  const ipChanged = Boolean(currentIp && cached?.ip && !sameIp(currentIp, cached.ip))
+  const needIpBinding = Boolean(currentIp && cached && !cached.ip)
+  const cacheFresh = Boolean(cached && Date.now() - cached.ts < CACHE_TTL_MS)
+  if (!ipChanged && !needIpBinding && cacheFresh && cached) {
     return cached.data
   }
-  // 1 小时内已尝试过（即使上次失败）则不再重复打公网接口，避免频繁调用触发限流
-  if (Date.now() - readLastAttempt() < CACHE_TTL_MS) {
+  if (inflightPromise) return inflightPromise
+  // IP 变了必须重拉地点、天气、日出日落；IP 未变时 1 小时内不重复打地理与预报接口
+  if (shouldCooldown(currentIp, ipChanged || needIpBinding)) {
+    if (ipChanged) return { ...EMPTY }
     return cached ? cached.data : { ...EMPTY }
   }
-  if (inflightPromise) return inflightPromise
 
-  markAttemptNow()
+  markAttemptNow(currentIp)
   inflightPromise = (async () => {
+    const stale = () => (ipChanged ? { ...EMPTY } : cached ? cached.data : { ...EMPTY })
     // ipapi.co → ipwho.is → geojs.io 三级兜底，避免频繁刷新触发单源限流
     let lat = 0
     let lon = 0
     let place = ''
+    let geoIp = currentIp
+    const takeGeo = (geo: {
+      ip?: unknown
+      city?: string
+      region?: string
+      latitude?: unknown
+      longitude?: unknown
+    }) => {
+      lat = Number(geo.latitude) || lat
+      lon = Number(geo.longitude) || lon
+      place = place || placeOf(geo.city, geo.region)
+      geoIp = currentIp || ipText(geo.ip) || geoIp
+    }
     try {
       const geo = await fetch('https://ipapi.co/json/', { signal }).then((r) => r.json())
-      if (geo && !geo.error) {
-        lat = Number(geo.latitude) || 0
-        lon = Number(geo.longitude) || 0
-        place = placeOf(geo.city, geo.region)
-      }
-    } catch {
-      /* 换备用 */
+      if (geo && !geo.error) takeGeo(geo)
+    } catch (err) {
+      if (signal?.aborted || isAbort(err)) return stale()
     }
     if (!place || !lat || !lon) {
       try {
         const geo = await fetch('https://ipwho.is/', { signal }).then((r) => r.json())
-        if (geo?.success !== false) {
-          lat = Number(geo.latitude) || lat
-          lon = Number(geo.longitude) || lon
-          place = place || placeOf(geo.city, geo.region)
-        }
-      } catch {
-        /* 换备用 */
+        if (geo?.success !== false) takeGeo(geo)
+      } catch (err) {
+        if (signal?.aborted || isAbort(err)) return stale()
       }
     }
     if (!place || !lat || !lon) {
       try {
         const geo = await fetch('https://get.geojs.io/v1/ip/geo.json', { signal }).then((r) => r.json())
-        if (geo) {
-          lat = Number(geo.latitude) || lat
-          lon = Number(geo.longitude) || lon
-          place = place || placeOf(geo.city, geo.region)
-        }
-      } catch {
-        if (cached) return cached.data
-        return { ...EMPTY }
+        if (geo) takeGeo(geo)
+      } catch (err) {
+        if (signal?.aborted || isAbort(err)) return stale()
+        return stale()
       }
     }
-    if (!lat || !lon) {
-      if (cached) return cached.data
-      return { ...EMPTY, place }
-    }
+    if (!lat || !lon) return { ...stale(), place: place || stale().place }
 
     try {
       const url =
@@ -189,7 +255,7 @@ export async function fetchGeoWeather(signal?: AbortSignal): Promise<GeoWeather>
         `&daily=sunrise,sunset&forecast_days=1&timezone=auto`
       const wx = await fetch(url, { signal }).then((r) => r.json())
       const cur = wx?.current
-      if (!cur) return cached ? cached.data : { ...EMPTY, place }
+      if (!cur) return { ...stale(), place: place || stale().place }
       const code = Number(cur.weather_code)
       const temp = cur.temperature_2m
       const label = WMO[code] || '天气'
@@ -206,10 +272,11 @@ export async function fetchGeoWeather(signal?: AbortSignal): Promise<GeoWeather>
         windDirection,
         windScale,
       }
-      writeCache(result)
+      writeCache(result, geoIp)
       return result
-    } catch {
-      return cached ? cached.data : { ...EMPTY, place }
+    } catch (err) {
+      if (signal?.aborted || isAbort(err)) return stale()
+      return { ...stale(), place: place || stale().place }
     }
   })().finally(() => {
     inflightPromise = null

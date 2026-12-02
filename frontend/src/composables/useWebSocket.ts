@@ -1,7 +1,7 @@
 import { sitePath } from '@/utils/sitePath'
 import { ref, onUnmounted } from 'vue'
 import { getMeetingState } from '@/api/meeting'
-import type { ParticipantVo, StreamVo, MeetingStateVo, InvitedVo } from '@/api/meeting'
+import type { ParticipantVo, StreamVo, MeetingStateVo, InvitedVo, TalkFloor } from '@/api/meeting'
 import { ApiError } from '@/utils/request'
 import { useMeetingStore } from '@/store/meeting'
 import type { ChatMessageVo } from '@/api/chat'
@@ -20,6 +20,7 @@ export type WsEvent =
   | { type: 'chat'; data: components['schemas']['WsChatData'] }
   | { type: 'time'; data: components['schemas']['WsTimeData'] }
   | { type: 'speaking'; data: components['schemas']['WsSpeakingDown'] }
+  | { type: 'talk'; data: TalkFloor }
   | { type: 'mute_all'; data: { byUserId?: number } }
   | { type: 'kicked'; data: { meetingId?: number; reason?: string } }
   | { type: 'title_changed'; data: { meetingId?: number; title?: string; byName?: string } }
@@ -72,6 +73,7 @@ export function useWebSocket() {
   let closedByUs = false
   let currentMeetingId = 0
   let onMuteAllCb: (() => void) | null = null
+  let onTalkCb: ((floor: TalkFloor) => void) | null = null
   let onKickedCb: ((reason: string) => void) | null = null
   let onReconnectedCb: (() => void) | null = null
   let onTitleChangedCb: ((payload: { title: string; byName?: string }) => void) | null = null
@@ -166,6 +168,9 @@ export function useWebSocket() {
           break
         case 'speaking':
           speakingMap.value = { ...speakingMap.value, [evt.data.participantId]: !!evt.data.speaking }
+          break
+        case 'talk':
+          if (evt.data) onTalkCb?.(evt.data)
           break
         case 'mute_all':
           onMuteAllCb?.()
@@ -300,6 +305,7 @@ export function useWebSocket() {
   }
 
   function onMuteAll(cb: () => void) { onMuteAllCb = cb }
+  function onTalk(cb: (floor: TalkFloor) => void) { onTalkCb = cb }
   function onKicked(cb: (reason: string) => void) { onKickedCb = cb }
   function onReconnected(cb: () => void) { onReconnectedCb = cb }
   function onTitleChanged(cb: (payload: { title: string; byName?: string }) => void) { onTitleChangedCb = cb }
@@ -325,6 +331,7 @@ export function useWebSocket() {
     send,
     sendChat,
     onMuteAll,
+    onTalk,
     onKicked,
     onReconnected,
     onTitleChanged,

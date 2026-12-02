@@ -196,6 +196,7 @@ var Main = gcmd.Command{
 				g.POST("/:id/stop", meetingCtrl.Stop)
 				g.POST("/:id/end", meetingCtrl.End)
 				g.POST("/:id/mute-all", meetingCtrl.MuteAll)
+				g.POST("/:id/talk", meetingCtrl.Talk)
 				g.POST("/:id/kick", meetingCtrl.Kick)
 				g.POST("/:id/title", meetingCtrl.RenameTitle)
 				g.POST("/:id/title-requests/:requestId", meetingCtrl.DecideRenameTitle)

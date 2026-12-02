@@ -388,7 +388,23 @@ export function useWhipPublish(getMeetingId: () => number) {
     }
     const sender = pc.getSenders().find((s) => s.track?.kind === 'audio' || s.track === null)
     if (!sender) throw new PublishError('找不到音频发送器')
+    // 不要先 replaceTrack(null)。摘掉之后再装回去，编码器会停在舒适噪声上，
+    // 人在说话，转录却一直显示等待发言。
     await sender.replaceTrack(track)
+  }
+
+  /** 正在编码的那路麦克风电平，0–1。不经过本地播放，不会把回声消除打开。 */
+  async function readAudioLevel(): Promise<number> {
+    if (!pc) return 0
+    const stats = await pc.getStats()
+    let level = 0
+    stats.forEach((report) => {
+      const row = report as { type?: string; kind?: string; audioLevel?: number }
+      if (row.type === 'media-source' && row.kind === 'audio' && typeof row.audioLevel === 'number') {
+        level = Math.max(level, row.audioLevel)
+      }
+    })
+    return level
   }
 
   function canReplaceVideoTrack(track: MediaStreamTrack) {
@@ -415,5 +431,5 @@ export function useWhipPublish(getMeetingId: () => number) {
     }
   }
 
-  return { publish, unpublish, republishVideo, publicationIdWhenReady, canReplaceVideoTrack, published: () => !!publicationId, publicationIdOf: () => publicationId, replaceVideoTrack, replaceAudioTrack }
+  return { publish, unpublish, republishVideo, publicationIdWhenReady, canReplaceVideoTrack, published: () => !!publicationId, publicationIdOf: () => publicationId, replaceVideoTrack, replaceAudioTrack, readAudioLevel }
 }

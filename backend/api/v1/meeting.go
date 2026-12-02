@@ -449,6 +449,18 @@ type MeetingMuteAllReq struct {
 	Id     int64 `json:"id"`
 }
 
+// MeetingTalkReq 语音对讲。peek 只查询，configure 设置单呼/组呼/全呼和半双工/全双工，
+// acquire 在半双工里申请发言，release 放开话权但不结束这次呼叫。
+type MeetingTalkReq struct {
+	g.Meta   `path:"/meetings/{id}/talk" method:"post" tags:"会控"`
+	Id       int64    `json:"id"`
+	Action   string   `json:"action" v:"required|in:peek,configure,acquire,release"`
+	Scope    string   `json:"scope"`
+	Duplex   string   `json:"duplex"`
+	Audience []string `json:"audience"`
+	Force    bool     `json:"force"`
+}
+
 type MeetingKickReq struct {
 	g.Meta        `path:"/meetings/{id}/kick" method:"post" tags:"会控"`
 	Id            int64  `json:"id"`
@@ -473,15 +485,15 @@ type MeetingVo struct {
 	DurationMinutes     int    `json:"durationMinutes"`
 	Status              string `json:"status"`
 	// EndReason 记录正常结束、连续空房超时或历史异常退出。
-	EndReason           string `json:"endReason,omitempty"`
-	Managed             bool   `json:"managed"`
-	LocalStatus         string `json:"localStatus"`
-	CloudRecord         bool   `json:"cloudRecord"`
-	MuteOnJoin          bool   `json:"muteOnJoin"`
-	CameraOffOnJoin     bool   `json:"cameraOffOnJoin"`
-	AllowWaiting        bool   `json:"allowWaiting"`
-	HasPassword         bool   `json:"hasPassword"`
-	HostName            string `json:"hostName"`
+	EndReason       string `json:"endReason,omitempty"`
+	Managed         bool   `json:"managed"`
+	LocalStatus     string `json:"localStatus"`
+	CloudRecord     bool   `json:"cloudRecord"`
+	MuteOnJoin      bool   `json:"muteOnJoin"`
+	CameraOffOnJoin bool   `json:"cameraOffOnJoin"`
+	AllowWaiting    bool   `json:"allowWaiting"`
+	HasPassword     bool   `json:"hasPassword"`
+	HostName        string `json:"hostName"`
 	// IsHost 这场会的主持人是不是当前登录用户。前端据此决定"修改/取消"按钮给不给（第 6 项），
 	// 后端同样独立校验一遍 —— 前端隐藏按钮不是权限控制。
 	IsHost              bool   `json:"isHost"`
