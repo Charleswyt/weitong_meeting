@@ -185,6 +185,24 @@ CREATE TABLE IF NOT EXISTS meeting_appointment (
 );
 
 -- -----------------------------------------------------------------------------
+-- meeting_followup 会后跟进（纪要决议/待办落库，含完成态与提醒）
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS meeting_followup (
+  id              VARCHAR(64)  NOT NULL,              -- 事项稳定 id（前端 hash）
+  appointment_id  INTEGER      NOT NULL,              -- 逻辑引用 meeting_appointment.id
+  kind            VARCHAR(16)  NOT NULL,              -- resolution 决议 / todo 待办
+  owner_name      VARCHAR(64)  DEFAULT '',            -- 责任人显示名；未注明可为空
+  matter          VARCHAR(512) NOT NULL,              -- 事项正文
+  due_text        VARCHAR(128) DEFAULT '',            -- 时限原文
+  done            INTEGER      DEFAULT 0,             -- 1=已跟进 0=未跟进
+  remind_at       DATETIME     DEFAULT NULL,          -- 提醒时间；空表示未设
+  created_at      DATETIME     DEFAULT CURRENT_TIMESTAMP,
+  updated_at      DATETIME     DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (appointment_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_meeting_followup_remind ON meeting_followup(remind_at);
+
+-- -----------------------------------------------------------------------------
 -- meeting_participant 受邀名单
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS meeting_participant (

@@ -18,6 +18,7 @@ import (
 	"cloud-conference-backend/internal/service"
 	"cloud-conference-backend/internal/service/thirdparty"
 	"cloud-conference-backend/internal/session"
+	"cloud-conference-backend/internal/websocket"
 )
 
 // RoomPump 由 WS Hub 实现：入会即拉起该会议的心跳轮询，不依赖前端再来连 WebSocket。
@@ -484,16 +485,16 @@ func (c *Controller) Join(r *ghttp.Request) {
 			return
 		}
 	}
-	// 第 10 项：这场会开了「允许成员在主持人入会前等待」而主持人还没到 —— 不把这个端放进三方。
-	// 三方没有等候室能力（新版接口文档 20260928 的 scheduleMeeting 没有相关字段），
-	// 但"要不要真的加入"这个决定权在我方后端手里，所以门禁做在这一侧：不进三方 = 不占参会名额、
-	// 不收流、也不让主持人以为已经有人坐在会里。前端拿到 waiting=true 就停在"等待主持人"页
-	// 定时重试入会 —— 主持人到场后同一次请求自然通过，不需要额外的放行信令。
-	// 主持人自己入会不能拦：否则预约人永远进不去自己建的会（hostInMeeting 查的是"主持人到了没"，
-	// 而主持人就是当前用户时这个问题无意义——他到了才算到）。
+	// 第 10 项：开了等候室后，非主持人必须由主持人逐个放行才进三方。
+	// 三方没有准入接口；未放行前不进三方、不占名额。主持人自己不受拦。
 	if local != nil && local.AllowWaiting == 1 && !service.CanManage(local, userId, user.ThirdPartyAccount) {
 		roomKey := c.registry.RoomKey(local.Id, externalNo)
-		if !c.hostInMeeting(r.Context(), local, roomKey) {
+		if websocket.DefaultHub.IsLobbyRejected(roomKey, userId) {
+			response.Fail(r, "主持人未同意你进入这场会议")
+			return
+		}
+		if !websocket.DefaultHub.IsLobbyAdmitted(roomKey, userId) {
+			websocket.DefaultHub.UpsertLobby(roomKey, userId, displayName)
 			response.Ok(r, v1.MeetingJoinRes{
 				MeetingId:    roomKey,
 				MeetingNo:    externalNo,
@@ -625,6 +626,7 @@ func (c *Controller) Join(r *ghttp.Request) {
 	}
 	// 第 5 项：进过这场会是一次事实，落库后"加入过的会议"才能在列表里出现。
 	c.meetingSvc.RecordAttendance(r.Context(), thirdPartyId, externalNo, localId, userId)
+	websocket.DefaultHub.ClearLobbyUser(roomKey, userId)
 
 	response.Ok(r, v1.MeetingJoinRes{
 		MeetingId:     roomKey,
@@ -782,9 +784,3 @@ func (c *Controller) Update(r *ghttp.Request) {
 	}
 	response.Ok(r, vo)
 }
-
-// hostInMeeting 主持人这个端在不在会里（第 10 项的门禁判据），两个信号任一成立即算在：
-//  1. 本系统里有他的一条入会会话 —— 他从我们这个页面进过会；
-//  2. 本库把这场会记成 running —— 会已经被带起来（实测没人入会的 scheduled 不会报 running）。
-//
-// 主持人是板卡/手机这类本库没有档案的账号时信号 1 永远取不到，只能靠信号 2；

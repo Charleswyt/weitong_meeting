@@ -467,6 +467,55 @@ type MeetingKickReq struct {
 	ParticipantId string `v:"required" json:"participantId"`
 }
 
+// MeetingLobbyDecisionReq 主持人放行或拒绝等候室里的人。
+type MeetingLobbyDecisionReq struct {
+	g.Meta `path:"/meetings/{id}/lobby/{action}" method:"post" tags:"会控"`
+	Id     int64  `json:"id"`
+	Action string `json:"action" v:"required|in:admit,reject"`
+	UserId int64  `json:"userId" v:"required"`
+}
+
+// MeetingFollowupSyncReq 把纪要里识别出的跟进事项写入本库。
+type MeetingFollowupSyncReq struct {
+	g.Meta `path:"/meetings/{id}/followups/sync" method:"post" tags:"会后跟进"`
+	Id     int64               `json:"id"`
+	Items  []MeetingFollowupIn `json:"items"`
+}
+
+type MeetingFollowupIn struct {
+	Id     string `json:"id" v:"required|length:1,64"`
+	Kind   string `json:"kind" v:"required|in:resolution,todo"`
+	Owner  string `json:"owner"`
+	Matter string `json:"matter" v:"required|length:1,200"`
+	Due    string `json:"due"`
+}
+
+type MeetingFollowupDoneReq struct {
+	g.Meta     `path:"/meetings/{id}/followups/{followupId}/done" method:"put" tags:"会后跟进"`
+	Id         int64  `json:"id"`
+	FollowupId string `json:"followupId"`
+	Done       bool   `json:"done"`
+}
+
+type MeetingFollowupRemindReq struct {
+	g.Meta     `path:"/meetings/{id}/followups/{followupId}/remind" method:"put" tags:"会后跟进"`
+	Id         int64  `json:"id"`
+	FollowupId string `json:"followupId"`
+	RemindAt   string `json:"remindAt"`
+}
+
+type MeetingFollowupVo struct {
+	Id        string `json:"id"`
+	Kind      string `json:"kind"`
+	Owner     string `json:"owner"`
+	Matter    string `json:"matter"`
+	Due       string `json:"due"`
+	Done      bool   `json:"done"`
+	RemindAt  string `json:"remindAt"`
+	MeetingId int64  `json:"meetingId"`
+	Title     string `json:"title,omitempty"`
+}
+
 type WsTicketRes struct {
 	Ticket           string `json:"ticket"`
 	ExpiresInSeconds int    `json:"expiresInSeconds"`

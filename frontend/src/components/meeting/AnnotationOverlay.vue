@@ -142,6 +142,10 @@ const props = defineProps<{ active: boolean }>()
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'capture'): void
+  (e: 'stroke', stroke: Stroke): void
+  (e: 'undo'): void
+  (e: 'clear'): void
+  (e: 'laser', point: Point | null): void
 }>()
 
 const TOOLS: Array<{ id: ToolId; label: string; icon: string }> = [
@@ -170,13 +174,37 @@ const textInputRef = ref<HTMLInputElement | null>(null)
 
 const strokes = ref<Stroke[]>([])
 const laserPoint = ref<Point | null>(null)
+const remoteLasers = ref<Record<string, Point>>({})
 let currentStroke: Stroke | null = null
 let drawing = false
 let ro: ResizeObserver | null = null
+let laserSent = 0
+
+function canvasCss() {
+  const canvas = canvasRef.value
+  const w = canvas ? Number.parseFloat(canvas.style.width) || canvas.clientWidth : 1
+  const h = canvas ? Number.parseFloat(canvas.style.height) || canvas.clientHeight : 1
+  return { w: Math.max(1, w), h: Math.max(1, h) }
+}
+
+function px(p: Point, size: { w: number; h: number }): Point {
+  return { x: p.x * size.w, y: p.y * size.h }
+}
 
 function pushLaser(pt: Point) {
   laserPoint.value = pt
   redraw()
+  const now = performance.now()
+  if (now - laserSent < 50) return
+  laserSent = now
+  emit('laser', pt)
+}
+
+function endLaser() {
+  if (!laserPoint.value) return
+  laserPoint.value = null
+  redraw()
+  emit('laser', null)
 }
 
 const textBox = reactive({
@@ -203,8 +231,14 @@ function syncCanvasSize() {
   redraw()
 }
 
-function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke) {
-  if (!s.points.length) return
+function drawStroke(ctx: CanvasRenderingContext2D, raw: Stroke) {
+  if (!raw.points.length) return
+  const size = canvasCss()
+  const s: Stroke = {
+    ...raw,
+    width: raw.width * (size.w / 1280),
+    points: raw.points.map((p) => px(p, size)),
+  }
   ctx.save()
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
@@ -270,21 +304,26 @@ function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke) {
 }
 
 function drawLaser(ctx: CanvasRenderingContext2D) {
-  const p = laserPoint.value
-  if (!p) return
+  const size = canvasCss()
+  const dots: Point[] = []
+  if (laserPoint.value) dots.push(px(laserPoint.value, size))
+  for (const p of Object.values(remoteLasers.value)) dots.push(px(p, size))
+  if (!dots.length) return
   ctx.save()
-  ctx.fillStyle = 'rgba(255, 59, 48, 0.28)'
-  ctx.beginPath()
-  ctx.arc(p.x, p.y, 14, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#ff3b30'
-  ctx.beginPath()
-  ctx.arc(p.x, p.y, 5, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#fff'
-  ctx.beginPath()
-  ctx.arc(p.x, p.y, 2, 0, Math.PI * 2)
-  ctx.fill()
+  for (const p of dots) {
+    ctx.fillStyle = 'rgba(255, 59, 48, 0.28)'
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 14, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#ff3b30'
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#fff'
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 2, 0, Math.PI * 2)
+    ctx.fill()
+  }
   ctx.restore()
 }
 
@@ -306,7 +345,12 @@ function redraw() {
 
 function pointOf(e: PointerEvent): Point {
   const rect = canvasRef.value!.getBoundingClientRect()
-  return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  const w = rect.width || 1
+  const h = rect.height || 1
+  return {
+    x: Math.min(1, Math.max(0, (e.clientX - rect.left) / w)),
+    y: Math.min(1, Math.max(0, (e.clientY - rect.top) / h)),
+  }
 }
 
 function onPointerDown(e: PointerEvent) {
@@ -318,8 +362,9 @@ function onPointerDown(e: PointerEvent) {
     return
   }
   if (tool.value === 'text') {
-    textBox.x = pt.x
-    textBox.y = pt.y
+    const rect = canvasRef.value!.getBoundingClientRect()
+    textBox.x = e.clientX - rect.left
+    textBox.y = e.clientY - rect.top
     textBox.value = ''
     textBox.open = true
     void nextTick(() => textInputRef.value?.focus())
@@ -352,9 +397,8 @@ function onPointerMove(e: PointerEvent) {
 }
 
 function onPointerLeave() {
-  if (tool.value !== 'laser' || !laserPoint.value) return
-  laserPoint.value = null
-  redraw()
+  if (tool.value !== 'laser') return
+  endLaser()
 }
 
 function onPointerUp() {
@@ -362,6 +406,7 @@ function onPointerUp() {
   drawing = false
   if (currentStroke.points.length >= 1) {
     strokes.value.push(currentStroke)
+    emit('stroke', currentStroke)
   }
   currentStroke = null
   redraw()
@@ -372,31 +417,51 @@ function commitText() {
   const val = textBox.value.trim()
   textBox.open = false
   if (!val) return
-  strokes.value.push({
+  const size = canvasCss()
+  const stroke: Stroke = {
     tool: 'text',
     color: color.value,
     width: lineWidth.value,
-    points: [{ x: textBox.x, y: textBox.y }],
+    points: [{ x: textBox.x / size.w, y: textBox.y / size.h }],
     text: val,
-  })
+  }
+  strokes.value.push(stroke)
+  emit('stroke', stroke)
   redraw()
 }
 
 function undo() {
   strokes.value.pop()
   redraw()
+  emit('undo')
 }
 
 function clearAll() {
   strokes.value = []
   currentStroke = null
   redraw()
+  emit('clear')
+}
+
+function applyInk(payload: { op?: string; stroke?: Stroke; strokes?: Stroke[] }) {
+  if (payload.op === 'reset') strokes.value = payload.strokes || []
+  else if (payload.op === 'add' && payload.stroke) strokes.value.push(payload.stroke)
+  else if (payload.op === 'undo') strokes.value.pop()
+  else if (payload.op === 'clear') strokes.value = []
+  redraw()
+}
+
+function applyLaser(id: string, on: boolean, x?: number, y?: number) {
+  const next = { ...remoteLasers.value }
+  if (!on || typeof x !== 'number' || typeof y !== 'number') delete next[id]
+  else next[id] = { x, y }
+  remoteLasers.value = next
+  redraw()
 }
 
 watch(tool, (next) => {
-  if (next === 'laser' || !laserPoint.value) return
-  laserPoint.value = null
-  redraw()
+  if (next === 'laser') return
+  endLaser()
 })
 
 watch(
@@ -405,8 +470,7 @@ watch(
     if (on) void nextTick(syncCanvasSize)
     else {
       textBox.open = false
-      laserPoint.value = null
-      redraw()
+      endLaser()
     }
   },
 )
@@ -433,6 +497,8 @@ defineExpose({
   getCanvas: () => canvasRef.value,
   clearAll,
   setTool,
+  applyInk,
+  applyLaser,
 })
 </script>
 

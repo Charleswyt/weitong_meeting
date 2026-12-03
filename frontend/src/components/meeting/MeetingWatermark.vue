@@ -1,8 +1,8 @@
 <template>
   <div
-    v-if="prefs.enabled && label"
+    v-if="shown.enabled && label"
     class="wm"
-    :class="'wm-' + prefs.layout"
+    :class="'wm-' + shown.layout"
     aria-hidden="true"
   >
     <span v-for="n in copies" :key="n">{{ label }}</span>
@@ -14,7 +14,7 @@
     append-to-body
     @update:model-value="(v: boolean) => !v && emit('close')"
   >
-    <p class="wm-note">水印画在这台设备的会议画面上，内容和布局会记住。其他参会人看不到你改的这一份。</p>
+    <p class="wm-note">保存后，这场会里的其他人会看到同一份水印。云端会议服务还是旧版时，对方暂时看不到。</p>
     <label class="wm-row">
       <span>显示水印</span>
       <input v-model="draft.enabled" type="checkbox" />
@@ -49,8 +49,12 @@ import { useMeetingWatermark, type WatermarkLayout } from '@/utils/meetingWaterm
 const props = defineProps<{
   open: boolean
   fallback?: string
+  shared?: { enabled: boolean; text: string; layout: WatermarkLayout } | null
 }>()
-const emit = defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'apply', prefs: { enabled: boolean; text: string; layout: WatermarkLayout }): void
+}>()
 
 const { prefs, save } = useMeetingWatermark()
 const draft = reactive({
@@ -76,11 +80,14 @@ watch(
   },
 )
 
-const label = computed(() => prefs.value.text.trim() || props.fallback?.trim() || '')
-const copies = computed(() => (prefs.value.layout === 'tile' || prefs.value.layout === 'diagonal' ? 18 : 1))
+const shown = computed(() => props.shared ?? prefs.value)
+const label = computed(() => shown.value.text.trim() || props.fallback?.trim() || '')
+const copies = computed(() => (shown.value.layout === 'tile' || shown.value.layout === 'diagonal' ? 18 : 1))
 
 function apply() {
-  save({ enabled: draft.enabled, text: draft.text, layout: draft.layout })
+  const next = { enabled: draft.enabled, text: draft.text, layout: draft.layout }
+  save(next)
+  emit('apply', { ...prefs.value })
   emit('close')
 }
 </script>

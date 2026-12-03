@@ -126,6 +126,7 @@ export interface TalkFloor {
 }
 
 export interface TalkResult {
+  requestId?: string
   granted: boolean
   reason?: string
   floor: TalkFloor
@@ -142,6 +143,19 @@ export function postTalkFloor(
   },
 ) {
   return post<TalkResult>(`/api/v1/meetings/${meetingId}/talk`, body, { silent: true })
+}
+
+export interface LobbyEntry {
+  userId: number
+  displayName: string
+  requestedAtMs: number
+}
+
+export function decideLobby(meetingId: number, action: 'admit' | 'reject', userId: number) {
+  return post<{ entries: LobbyEntry[]; action: string; userId: number }>(
+    `/api/v1/meetings/${meetingId}/lobby/${action}`,
+    { userId },
+  )
 }
 
 export function renameMeetingTitle(meetingId: number, title: string) {

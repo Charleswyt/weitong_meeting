@@ -324,17 +324,6 @@
 
             <p v-else-if="!state.capture" class="ma-section-note">主持人在会中打开「云录制」，成员同意后才收录正在发布的摄像头、麦克风和共享屏幕。</p>
 
-            <!-- 云端回放播放器 -->
-            <div v-if="replayUrl" class="ma-player-box">
-              <div class="ma-player-bar">
-                <span><i class="ri-play-fill" /> 云端回放预览</span>
-                <button type="button" class="ma-player-close" title="关闭预览" @click="clearPreview">
-                  <i class="ri-close-line" />
-                </button>
-              </div>
-              <video :src="replayUrl" controls autoplay playsinline class="ma-video-el" />
-            </div>
-
             <!-- 本地加密文件工具 -->
             <div class="ma-portable-card">
               <button
@@ -385,16 +374,6 @@
                   <i class="ri-shield-check-line" />
                   口令仅用于本机端到端加解密，平台不保存口令且无法代为找回，请妥善保管。
                 </p>
-
-                <div v-if="previewUrl" class="ma-player-box">
-                  <div class="ma-player-bar">
-                    <span><i class="ri-lock-unlock-line" /> 本地解密预览</span>
-                    <button type="button" class="ma-player-close" title="关闭预览" @click="clearPreview">
-                      <i class="ri-close-line" />
-                    </button>
-                  </div>
-                  <video :src="previewUrl" controls playsinline class="ma-video-el" />
-                </div>
               </div>
             </div>
           </section>
@@ -433,11 +412,22 @@
                   <div class="ma-follow-main">
                     <span class="ma-follow-kind" :class="item.kind">{{ item.kind === 'resolution' ? '决议' : '待办' }}</span>
                     <p :title="item.matter">{{ item.matter }}</p>
-                    <div class="ma-follow-meta">责任人 {{ item.owner }} · 时限 {{ item.due }}</div>
+                    <div class="ma-follow-meta">
+                      责任人 {{ item.owner }} · 时限 {{ item.due }}
+                      <template v-if="followRemind[item.id]"> · 已设提醒</template>
+                    </div>
                   </div>
-                  <button type="button" class="ma-ghost-btn" @click="toggleFollowup(item.id)">
-                    {{ followDone[item.id] ? '已跟进' : '跟进' }}
-                  </button>
+                  <div class="ma-follow-actions">
+                    <button
+                      v-if="!followDone[item.id]"
+                      type="button"
+                      class="ma-ghost-btn"
+                      @click="remindFollowup(item.id)"
+                    >提醒</button>
+                    <button type="button" class="ma-ghost-btn" @click="toggleFollowup(item.id)">
+                      {{ followDone[item.id] ? '已跟进' : '跟进' }}
+                    </button>
+                  </div>
                 </li>
               </ul>
               <p v-else class="ma-section-note">这份纪要里还没有识别出{{ followFilter === 'resolution' ? '决议' : followFilter === 'todo' ? '待办' : '要跟进的事项' }}。</p>
@@ -452,6 +442,21 @@
       </template>
     </div>
   </el-drawer>
+
+  <Teleport to="body">
+    <div v-if="stageUrl" class="ma-stage" @click.self="clearPreview">
+      <div class="ma-stage-card" role="dialog" aria-modal="true" aria-label="录制回放">
+        <div class="ma-stage-bar">
+          <div>
+            <strong>{{ stageTitle }}</strong>
+            <span v-if="number">会议号 {{ number }}</span>
+          </div>
+          <button type="button" class="ma-stage-close" @click="clearPreview">关闭</button>
+        </div>
+        <video :src="stageUrl" controls autoplay playsinline class="ma-stage-video" />
+      </div>
+    </div>
+  </Teleport>
 
   <!-- 会中实时字幕：只在刚出字时浮出，停几秒就收起，不占着画面下沿 -->
   <aside v-if="showLiveCaptions" class="live-captions" aria-live="polite">
@@ -508,7 +513,7 @@ import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { clientPrefs, updateClientPrefs } from '@/utils/clientPrefs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { assistantRequest, jsonBody as payload, type AssistantState as State } from '@/api/assistant'
-import { extractFollowups, type MeetingFollowup } from '@/components/meeting/meetingFollowups'
+import { useMeetingFollowups } from '@/composables/useMeetingFollowups'
 import { listen, wav } from '@/utils/meetingSpeech'
 import { sealRecording, openRecording } from '@/utils/sealedRecording'
 import { copyText } from '@/utils/clipboard'
@@ -540,17 +545,30 @@ const previewUrl = ref('')
 const replayUrl = ref('')
 const loadingReplay = ref('')
 const playingId = ref('')
+const playingLabel = ref('')
+const stageUrl = computed(() => replayUrl.value || previewUrl.value)
+const stageTitle = computed(() => playingLabel.value || (replayUrl.value ? '云端回放' : '本地解密预览'))
 const refreshing = ref(false)
 const portableOpen = ref(false)
 
 function clearPreview() {
   loadingReplay.value = ''
   playingId.value = ''
+  playingLabel.value = ''
   if (replayUrl.value) URL.revokeObjectURL(replayUrl.value)
   replayUrl.value = ''
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
 }
+
+function onStageKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && stageUrl.value) clearPreview()
+}
+
+watch(stageUrl, (url) => {
+  if (url) window.addEventListener('keydown', onStageKey)
+  else window.removeEventListener('keydown', onStageKey)
+})
 
 const translations = ref<Record<number, string>>({})
 const tracks: Record<string, string> = { camera: '摄像头', microphone: '麦克风', screen: '共享屏幕' }
@@ -602,50 +620,17 @@ function resetCaptionOverlay() {
 }
 const termCount = computed(() => Object.keys(state.value?.terms || {}).length)
 const minutesBody = computed(() => state.value?.minutes?.body || '')
-const followups = computed(() => extractFollowups(minutesBody.value))
-const followDone = ref<Record<string, true>>({})
-const followFilter = ref<'open' | 'resolution' | 'todo' | 'all'>('open')
-const FOLLOW_KEY = 'wt.meetingFollowups.v1'
-
-function readFollowStore(): Record<string, Record<string, true>> {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(FOLLOW_KEY) || '{}')
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function loadFollowups() {
-  followDone.value = readFollowStore()[String(props.meetingId)] || {}
-}
-
-function visibleFollow(item: MeetingFollowup) {
-  if (followFilter.value === 'open') return !followDone.value[item.id]
-  if (followFilter.value === 'all') return true
-  return item.kind === followFilter.value
-}
-
-const visibleFollowups = computed(() => followups.value.filter(visibleFollow))
-const openFollowupCount = computed(() => followups.value.filter((item) => !followDone.value[item.id]).length)
-
-watch(() => props.meetingId, loadFollowups, { immediate: true })
-
-function toggleFollowup(id: string) {
-  const next = { ...followDone.value }
-  if (next[id]) delete next[id]
-  else next[id] = true
-  followDone.value = next
-  const all = readFollowStore()
-  all[String(props.meetingId)] = next
-  localStorage.setItem(FOLLOW_KEY, JSON.stringify(all))
-}
-
-function followupText(item: MeetingFollowup) {
-  const kind = item.kind === 'resolution' ? '决议' : '待办'
-  const status = followDone.value[item.id] ? '已跟进' : '未跟进'
-  return `【${kind}】${item.matter}\n责任人：${item.owner}\n时限：${item.due}\n状态：${status}`
-}
+const {
+  followups,
+  followDone,
+  followRemind,
+  followFilter,
+  visibleFollowups,
+  openFollowupCount,
+  toggleFollowup,
+  remindFollowup,
+  followupText,
+} = useMeetingFollowups(() => props.meetingId, minutesBody)
 const managedCapturesFinished = computed(() =>
   (state.value?.managedCaptures || []).filter((r) => r.status !== 'running'),
 )
@@ -1114,6 +1099,8 @@ async function playRecording(id: string) {
   try {
     const blob = await (await api('files/' + id)).blob()
     if (alive && props.modelValue && loadingReplay.value === id) {
+      const file = state.value?.files?.find((item) => item.id === id)
+      playingLabel.value = file ? tracks[file.kind] || file.kind : '云端回放'
       replayUrl.value = URL.createObjectURL(blob)
       playingId.value = id
     }
@@ -1161,8 +1148,8 @@ async function localFile(e: Event, open: boolean) {
     if (open) {
       const blob = await openRecording(f, pass)
       clearPreview()
+      playingLabel.value = f.name || '本地解密预览'
       previewUrl.value = URL.createObjectURL(blob)
-      portableOpen.value = true
     } else saveBlob(await sealRecording(f, pass), f.name + '.wtrec')
   })
 }
@@ -1189,6 +1176,7 @@ const timer = setInterval(() => {
 }, 400)
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onStageKey)
   waiting?.(false)
   waiting = undefined
   alive = false
@@ -1861,48 +1849,59 @@ onBeforeUnmount(() => {
   cursor: wait;
 }
 
-/* ── Player Box ── */
-.ma-player-box {
-  border-radius: 12px;
+.ma-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 24px;
+  background: rgba(15, 23, 42, 0.72);
+}
+.ma-stage-card {
+  width: min(1080px, 100%);
+  border-radius: 16px;
   overflow: hidden;
   background: #0f172a;
-  border: 1px solid var(--border-color, var(--el-border-color));
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
 }
-.ma-player-bar {
+.ma-stage-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  gap: 16px;
+  padding: 14px 16px;
+  color: #e2e8f0;
+}
+.ma-stage-bar strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 650;
+}
+.ma-stage-bar span {
+  display: block;
+  margin-top: 2px;
   font-size: 12px;
-  font-weight: 500;
-  color: #cbd5e1;
-  background: rgba(255, 255, 255, 0.04);
-}
-.ma-player-bar span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.ma-player-close {
-  border: 0;
-  background: transparent;
   color: #94a3b8;
+}
+.ma-stage-close {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 13px;
   cursor: pointer;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
-.ma-player-close:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+.ma-stage-close:hover {
+  background: rgba(255, 255, 255, 0.08);
 }
-.ma-video-el {
+.ma-stage-video {
   display: block;
   width: 100%;
-  max-height: 300px;
+  max-height: calc(100vh - 140px);
   background: #000;
 }
 
@@ -2097,7 +2096,13 @@ onBeforeUnmount(() => {
   background: var(--bg-page, var(--el-fill-color-lighter));
 }
 .ma-follow-list li.done { opacity: 0.62; }
-.ma-follow-main { min-width: 0; }
+.ma-follow-main { min-width: 0; flex: 1; }
+.ma-follow-actions {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .ma-follow-main p {
   margin: 4px 0;
   font-size: 13px;

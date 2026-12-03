@@ -1349,7 +1349,7 @@ export interface paths {
         put?: never;
         /**
          * 入会（等候室门禁在这一条里兑现）
-         * @description 两条返回分支共用一个形状：`waiting=true` 表示这场会开了 allowWaiting 而主持人不在场， 后端**没有真的加入三方**（HTTP 200，不是错误），前端停在等待页每 3 秒重试本接口。 〔第 10 项〕门禁靠的就是"先不放进三方"这一步，判据是 hostInMeeting 的两个信号。
+         * @description 两条返回分支共用一个形状：`waiting=true` 表示这场会开了 allowWaiting 且当前用户尚未被主持人放行， 后端**没有真的加入三方**（HTTP 200，不是错误），前端停在等候页每 3 秒重试本接口。 〔第 10 项〕门禁靠的就是"先不放进三方"这一步；主持人通过 lobby admit/reject 逐个放行。
          */
         post: operations["joinMeeting"];
         delete?: never;

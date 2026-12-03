@@ -1,7 +1,7 @@
 import { sitePath } from '@/utils/sitePath'
 import { ref, onUnmounted } from 'vue'
 import { getMeetingState } from '@/api/meeting'
-import type { ParticipantVo, StreamVo, MeetingStateVo, InvitedVo, TalkFloor } from '@/api/meeting'
+import type { ParticipantVo, StreamVo, MeetingStateVo, InvitedVo, TalkFloor, TalkResult, LobbyEntry } from '@/api/meeting'
 import { ApiError } from '@/utils/request'
 import { useMeetingStore } from '@/store/meeting'
 import type { ChatMessageVo } from '@/api/chat'
@@ -24,6 +24,12 @@ export type WsEvent =
   | { type: 'hand'; data: { participantId?: string; raised?: boolean } }
   | { type: 'hands'; data: { ids?: string[] } }
   | { type: 'react'; data: { participantId?: string; emoji?: string } }
+  | { type: 'ink'; data: { op?: string; stroke?: InkStroke; strokes?: InkStroke[] } }
+  | { type: 'laser'; data: { participantId?: string; on?: boolean; x?: number; y?: number } }
+  | { type: 'mark'; data: { enabled?: boolean; text?: string; layout?: string } }
+  | { type: 'lobby'; data: { entries?: LobbyEntry[] } }
+  | { type: 'lobby_decision'; data: { userId?: number; decision?: string } }
+  | { type: 'talk_result'; data: TalkResult }
   | { type: 'mute_all'; data: { byUserId?: number } }
   | { type: 'kicked'; data: { meetingId?: number; reason?: string } }
   | { type: 'title_changed'; data: { meetingId?: number; title?: string; byName?: string } }
@@ -40,6 +46,14 @@ export type WsEvent =
  * 所以两条通道不能共用一个类型 —— 见契约 `WsChatData` 的说明。
  */
 export type ChatEvent = components['schemas']['WsChatData']
+
+export interface InkStroke {
+  tool: string
+  color: string
+  width: number
+  points: Array<{ x: number; y: number }>
+  text?: string
+}
 
 /**
  * 聊天列表里的一行。〔这是接线时暴露出来的真分叉，不是类型体操〕
@@ -80,6 +94,13 @@ export function useWebSocket() {
   let onHandCb: ((participantId: string, raised: boolean) => void) | null = null
   let onHandsCb: ((ids: string[]) => void) | null = null
   let onReactCb: ((participantId: string, emoji: string) => void) | null = null
+  let onInkCb: ((data: { op?: string; stroke?: InkStroke; strokes?: InkStroke[] }) => void) | null = null
+  let onLaserCb: ((data: { participantId?: string; on?: boolean; x?: number; y?: number }) => void) | null = null
+  let onMarkCb: ((data: { enabled?: boolean; text?: string; layout?: 'br' | 'center' | 'tile' | 'diagonal' }) => void) | null = null
+  let onLobbyCb: ((entries: LobbyEntry[]) => void) | null = null
+  let onLobbyDecisionCb: ((userId: number, decision: string) => void) | null = null
+  let onTalkResultCb: ((result: TalkResult) => void) | null = null
+  const pendingTalk = new Map<string, (result: TalkResult) => void>()
   let onChatCb: ((msg: ChatLine) => void) | null = null
   let onKickedCb: ((reason: string) => void) | null = null
   let onReconnectedCb: (() => void) | null = null
@@ -178,8 +199,32 @@ export function useWebSocket() {
           speakingMap.value = { ...speakingMap.value, [evt.data.participantId]: !!evt.data.speaking }
           break
         case 'talk':
-          if (evt.data) onTalkCb?.(evt.data)
+          if (evt.data) onTalkCb?.(evt.data as TalkFloor)
           break
+        case 'talk_result': {
+          const result = evt.data as TalkResult
+          onTalkResultCb?.(result)
+          if (result?.floor) onTalkCb?.(result.floor)
+          const key = result?.requestId && pendingTalk.has(result.requestId)
+            ? result.requestId
+            : pendingTalk.keys().next().value
+          if (key) {
+            const resolve = pendingTalk.get(key)
+            pendingTalk.delete(key)
+            resolve?.(result)
+          }
+          break
+        }
+        case 'lobby': {
+          const d = evt.data as { entries?: LobbyEntry[] }
+          onLobbyCb?.(Array.isArray(d?.entries) ? d.entries : [])
+          break
+        }
+        case 'lobby_decision': {
+          const d = evt.data as { userId?: number; decision?: string }
+          if (d?.userId && d.decision) onLobbyDecisionCb?.(d.userId, d.decision)
+          break
+        }
         case 'hand': {
           const d = evt.data as { participantId?: string; raised?: boolean }
           if (d?.participantId) onHandCb?.(d.participantId, !!d.raised)
@@ -193,6 +238,20 @@ export function useWebSocket() {
         case 'react': {
           const d = evt.data as { participantId?: string; emoji?: string }
           if (d?.participantId && d.emoji) onReactCb?.(d.participantId, d.emoji)
+          break
+        }
+        case 'ink':
+          onInkCb?.(evt.data as { op?: string; stroke?: InkStroke; strokes?: InkStroke[] })
+          break
+        case 'laser':
+          onLaserCb?.(evt.data as { participantId?: string; on?: boolean; x?: number; y?: number })
+          break
+        case 'mark': {
+          const d = evt.data as { enabled?: boolean; text?: string; layout?: string }
+          const layout = d?.layout
+          if (layout === 'br' || layout === 'center' || layout === 'tile' || layout === 'diagonal') {
+            onMarkCb?.({ enabled: !!d.enabled, text: d.text || '', layout })
+          }
           break
         }
         case 'mute_all':
@@ -275,10 +334,38 @@ export function useWebSocket() {
     reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY)
   }
 
-  function send(type: 'media' | 'chat' | 'speaking' | 'telemetry' | 'hand' | 'react', data: any) {
+  function send(type: 'media' | 'chat' | 'speaking' | 'telemetry' | 'hand' | 'react' | 'ink' | 'laser' | 'mark' | 'talk', data: any) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type, data }))
+      return true
     }
+    return false
+  }
+
+  function requestTalk(body: {
+    action: 'peek' | 'configure' | 'acquire' | 'release'
+    scope?: string
+    duplex?: string
+    audience?: string[]
+    force?: boolean
+  }): Promise<TalkResult | null> {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(null)
+    const requestId = `${body.action}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        pendingTalk.delete(requestId)
+        resolve(null)
+      }, 4000)
+      pendingTalk.set(requestId, (result) => {
+        window.clearTimeout(timer)
+        resolve(result)
+      })
+      if (!send('talk', { ...body, requestId })) {
+        window.clearTimeout(timer)
+        pendingTalk.delete(requestId)
+        resolve(null)
+      }
+    })
   }
 
   // sendChat 只投递；显示统一走服务端回推的 chat 事件，避免本地乐观副本与回显重复。
@@ -332,6 +419,12 @@ export function useWebSocket() {
   function onHand(cb: (participantId: string, raised: boolean) => void) { onHandCb = cb }
   function onHands(cb: (ids: string[]) => void) { onHandsCb = cb }
   function onReact(cb: (participantId: string, emoji: string) => void) { onReactCb = cb }
+  function onInk(cb: (data: { op?: string; stroke?: InkStroke; strokes?: InkStroke[] }) => void) { onInkCb = cb }
+  function onLaser(cb: (data: { participantId?: string; on?: boolean; x?: number; y?: number }) => void) { onLaserCb = cb }
+  function onMark(cb: (data: { enabled?: boolean; text?: string; layout?: 'br' | 'center' | 'tile' | 'diagonal' }) => void) { onMarkCb = cb }
+  function onLobby(cb: (entries: LobbyEntry[]) => void) { onLobbyCb = cb }
+  function onLobbyDecision(cb: (userId: number, decision: string) => void) { onLobbyDecisionCb = cb }
+  function onTalkResult(cb: (result: TalkResult) => void) { onTalkResultCb = cb }
   function onChat(cb: (msg: ChatLine) => void) { onChatCb = cb }
   function onKicked(cb: (reason: string) => void) { onKickedCb = cb }
   function onReconnected(cb: () => void) { onReconnectedCb = cb }
@@ -356,12 +449,19 @@ export function useWebSocket() {
     reconnectNow,
     disconnect,
     send,
+    requestTalk,
     sendChat,
     onMuteAll,
     onTalk,
     onHand,
     onHands,
     onReact,
+    onInk,
+    onLaser,
+    onMark,
+    onLobby,
+    onLobbyDecision,
+    onTalkResult,
     onChat,
     onKicked,
     onReconnected,

@@ -44,7 +44,26 @@
     <div class="rec-tab-divider" />
 
     <div v-if="loading" class="rec-loading">加载中...</div>
-    <div v-else-if="groups.length" class="rec-grid">
+    <div v-else-if="groups.length || visibleAssistant.length" class="rec-grid">
+      <div v-for="a in visibleAssistant" :key="'assist-' + a.id" class="rec-card">
+        <div class="rec-thumb" @click="openAssistant(a)">
+          <div class="rec-thumb-bg rec-thumb-1"></div>
+          <div class="rec-play-icon">▶</div>
+        </div>
+        <div class="rec-info">
+          <div class="rec-title-row">
+            <div class="rec-title">{{ a.title }}</div>
+            <div class="rec-duration">{{ a.fileCount }} 份</div>
+          </div>
+          <div class="rec-no">
+            <span class="rec-no-icon">#</span> 会议号 {{ a.meetingNo ? formatMeetingNo(a.meetingNo) : MEETING_NO_ABSENT }}
+          </div>
+          <div class="rec-meta">{{ formatDate(a.startedAt) }} · {{ a.summary }} · {{ humanizeSize(a.bytes) }}</div>
+          <div class="rec-actions">
+            <button class="rec-action-btn" type="button" @click="openAssistant(a)">▶ 查看录制</button>
+          </div>
+        </div>
+      </div>
       <div v-for="(g, i) in groups" :key="g.key" class="rec-card" :class="{ 'rec-card-missing': primaryLane(g).dataMissing }">
         <div class="rec-thumb" @click="primaryLane(g).dataMissing ? undefined : openPlayer(primaryLane(g))">
           <div class="rec-thumb-bg" :class="'rec-thumb-' + ((i % 4) + 1)"></div>
@@ -104,6 +123,14 @@
       <div class="rec-empty-sub">{{ emptyHint }}</div>
     </div>
 
+    <MeetingAssistant
+      v-if="replayAssistant"
+      :model-value="true"
+      initial-tab="record"
+      :meeting-id="replayAssistant.id"
+      :number="replayAssistant.meetingNo"
+      @update:model-value="replayAssistant = null"
+    />
   </div>
 </template>
 
@@ -112,6 +139,9 @@ import { computed, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getRecordingList, deleteRecording, getDownloadUrl, getPlayback, type RecordingRow, type RecordingVo, type PlaybackStream } from '@/api/recording'
+import { getMeetingList, type MeetingVo } from '@/api/meeting'
+import { assistantRequest } from '@/api/assistant'
+import MeetingAssistant from '@/components/meeting/MeetingAssistant.vue'
 import { humanizeDuration, formatDate } from '@/utils/time'
 import { forgetPlaybackPath } from '@/utils/playbackResume'
 import { mergeUniqueRecordings, groupRecordingsBySession, type RecordingGroup } from '@/utils/recordingRows'
@@ -154,7 +184,20 @@ const emptyHint = computed(() => {
   }
   return '当前账号下没有可见的录制'
 })
+interface AssistantCard {
+  id: number
+  meetingNo: string
+  title: string
+  startedAt: string
+  fileCount: number
+  bytes: number
+  summary: string
+}
+
 const list = ref<RecordingVo[]>([])
+const assistantCards = ref<AssistantCard[]>([])
+const replayAssistant = ref<AssistantCard | null>(null)
+let assistantCache: AssistantCard[] | null = null
 // 「全部录制」必须真的全部：后端只交代得出云端录制，本机那几场是这台浏览器自己的账，
 // 两边不合并就会顶着一个"全部"的名只给一半。
 const localRows = ref<RecordingRow[]>([])
@@ -349,7 +392,73 @@ async function load(append = false) {
       pageNum.value = 1
     }
   } finally {
+    if (seq === loadSeq && activeTab.value !== 'local') {
+      await loadAssistantCards(seq)
+    }
     if (seq === loadSeq) loading.value = false
+  }
+}
+
+function openAssistant(card: AssistantCard) {
+  replayAssistant.value = card
+}
+
+async function loadAssistantCards(seq: number) {
+  if (assistantCache) {
+    assistantCards.value = assistantCache
+    return
+  }
+  try {
+    const [ended, running] = await Promise.all([
+      getMeetingList({ pageNum: 1, pageSize: 100, status: 'ended' }),
+      getMeetingList({ pageNum: 1, pageSize: 20, status: 'running' }),
+    ])
+    if (seq !== loadSeq) return
+    const meetings: MeetingVo[] = [...(running.rows || []), ...(ended.rows || [])]
+    const queue = meetings.filter((m) => m.id)
+    const found: AssistantCard[] = []
+    const worker = async () => {
+      while (queue.length && seq === loadSeq) {
+        const meeting = queue.shift()
+        if (!meeting) return
+        try {
+          const res = await assistantRequest(
+            `meetings/${meeting.id}/state`,
+            {},
+            meeting.meetingNo || undefined,
+          )
+          const data = (await res.json()) as {
+            files?: Array<{ status?: string; bytes?: number; kind?: string }>
+          }
+          const files = (data.files || []).filter((f) => f.status === 'ready' || f.status === 'writing')
+          if (!files.length || seq !== loadSeq) continue
+          const video = files.filter((f) => f.kind === 'camera' || f.kind === 'screen').length
+          const audio = files.filter((f) => f.kind === 'microphone').length
+          const parts: string[] = []
+          if (video) parts.push(`${video} 路画面`)
+          if (audio) parts.push(`${audio} 路声音`)
+          if (!parts.length) parts.push(`${files.length} 份`)
+          found.push({
+            id: Number(meeting.id),
+            meetingNo: meeting.meetingNo || '',
+            title: meeting.title || '未命名会议',
+            startedAt: meeting.startedAt || meeting.startTime || '',
+            fileCount: files.length,
+            bytes: files.reduce((sum, f) => sum + (Number(f.bytes) || 0), 0),
+            summary: parts.join(' · '),
+          })
+        } catch {
+          /* 没参加过或助手没有这场录制 */
+        }
+      }
+    }
+    await Promise.all([worker(), worker(), worker(), worker()])
+    if (seq !== loadSeq) return
+    found.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+    assistantCache = found
+    assistantCards.value = found
+  } catch (e) {
+    console.warn('[recordings] 会议录制没读到', e instanceof Error ? `${e.name}: ${e.message}` : String(e))
   }
 }
 
@@ -373,6 +482,22 @@ const recordingCount = computed(() => (activeTab.value === '' ? total.value + lo
 // 分组放在 computed 上（不是取数时）：翻页把这一场剩下的路加载进来之后，它们会自动合回同一张卡。
 type RecGroup = RecordingGroup<RecordingRow>
 const groups = computed(() => groupRecordingsBySession(shownRows.value))
+const visibleAssistant = computed(() => {
+  if (activeTab.value === 'local') return []
+  const kw = keyword.value.trim().toLowerCase()
+  const days = Number(timeFilter.value) || 0
+  const cutoff = days > 0 ? Date.now() - days * 86400000 : 0
+  const listed = new Set(groups.value.map((g) => g.meetingNo).filter(Boolean))
+  return assistantCards.value.filter((card) => {
+    if (card.meetingNo && listed.has(card.meetingNo)) return false
+    if (kw && !card.title.toLowerCase().includes(kw) && !card.meetingNo.toLowerCase().includes(kw)) return false
+    if (cutoff) {
+      const at = Date.parse(card.startedAt)
+      if (!Number.isNaN(at) && at < cutoff) return false
+    }
+    return true
+  })
+})
 /** 这一场的每一路（用于"有没有可下的"和统一判定），可下 = 不在归档中且本机字节还在 */
 const usableLanes = (g: RecGroup) => g.lanes.filter((l) => playable(l) && !l.dataMissing)
 /** 点缩略图/播放进的是整场：先挑一路有画面的进去（回放页会把这一场所有路都摆出来） */

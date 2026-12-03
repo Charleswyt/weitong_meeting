@@ -710,12 +710,18 @@
           :active="annotating"
           @close="annotating = false"
           @capture="captureMeetingScreen"
+          @stroke="(stroke) => ws.send('ink', { op: 'add', stroke })"
+          @undo="ws.send('ink', { op: 'undo' })"
+          @clear="ws.send('ink', { op: 'clear' })"
+          @laser="(point) => ws.send('laser', point ? { on: true, x: point.x, y: point.y } : { on: false })"
         />
         <MeetingWatermark
           v-if="!isVoiceMode"
           :open="watermarkOpen"
           :fallback="watermarkFallback"
+          :shared="sharedWatermark"
           @close="watermarkOpen = false"
+          @apply="onWatermarkApply"
         />
       </main>
 
@@ -730,6 +736,7 @@
         :rows="panelRows"
         :active-key="mainRow ? mainRow.key : ''"
         :is-self-host="isHost"
+        :lobby-entries="lobbyEntries"
         :register-canvas="setCanvasRef"
         :self-stream="selfStream"
         :net-text="netText"
@@ -741,6 +748,8 @@
         @mute-all="controls.handleMuteAll"
         @kick="controls.handleKick"
         @rename-self="openRenameSelf"
+        @lobby-admit="(userId, name) => void decideLobbyEntry('admit', userId, name)"
+        @lobby-reject="(userId, name) => void decideLobbyEntry('reject', userId, name)"
       />
 
       <ChatPanel
@@ -1348,6 +1357,8 @@ import {
   decideRenameTitle,
   renameSelfInMeeting,
   postTalkFloor,
+  decideLobby,
+  type LobbyEntry,
   type TalkFloor,
 } from "@/api/meeting";
 import { getChatMessages } from "@/api/chat";
@@ -1360,6 +1371,14 @@ import { useUserStore } from "@/store/user";
 import { useWebSocket } from "@/composables/useWebSocket";
 import { useMeetingRecovery } from "@/composables/useMeetingRecovery";
 import { useMeetingControls } from "@/composables/useMeetingControls";
+import {
+  normalizeTalkFloor,
+  inTalkAudience as talkInAudience,
+  talkReasonText,
+  canHearTalkOwner as talkCanHear,
+  type TalkScope,
+  type TalkDuplex,
+} from "@/utils/talkFloor";
 import ScreenSharePanel from "@/components/meeting/ScreenSharePanel.vue";
 import AnnotationOverlay from "@/components/meeting/AnnotationOverlay.vue";
 import MeetingWatermark from "@/components/meeting/MeetingWatermark.vue";
@@ -2522,7 +2541,6 @@ const cloudRecording = computed(() => !!assistant.value?.state?.capture);
 const captionsOn = computed(
   () => !!assistant.value?.state?.transcription.enabled,
 );
-const boardRecordingHint = "主持人控制加密云录制";
 const assistantTab = ref("materials");
 const showAssistant = ref(false);
 function openAssistant(tab: string) {
@@ -2753,7 +2771,23 @@ const annotationRef = ref<{
   getCanvas: () => HTMLCanvasElement | null;
   clearAll: () => void;
   setTool: (tool: "pen" | "laser") => void;
+  applyInk: (payload: { op?: string; stroke?: { tool: string; color: string; width: number; points: Array<{ x: number; y: number }>; text?: string }; strokes?: Array<{ tool: string; color: string; width: number; points: Array<{ x: number; y: number }>; text?: string }> }) => void;
+  applyLaser: (id: string, on: boolean, x?: number, y?: number) => void;
 } | null>(null);
+const sharedWatermark = ref<{
+  enabled: boolean;
+  text: string;
+  layout: "br" | "center" | "tile" | "diagonal";
+} | null>(null);
+
+function onWatermarkApply(prefs: {
+  enabled: boolean;
+  text: string;
+  layout: "br" | "center" | "tile" | "diagonal";
+}) {
+  sharedWatermark.value = prefs;
+  ws.send("mark", prefs);
+}
 let lastScreenshotUrl = "";
 
 function onMoreCommand(cmd: string | number | object) {
@@ -3828,8 +3862,6 @@ const voiceStagePeers = computed(() => {
   return self ? [self] : [];
 });
 
-type TalkScope = "individual" | "group" | "all";
-type TalkDuplex = "half" | "full";
 type TalkDevice = "phone" | "terminal" | "radio";
 const talkScope = ref<TalkScope>("all");
 const talkDuplex = ref<TalkDuplex>("full");
@@ -3880,9 +3912,7 @@ const talkTargetName = computed(
     "",
 );
 function inTalkAudience(id: string) {
-  const floor = talkFloor.value;
-  if (!floor.scope || floor.scope === "all") return true;
-  return (floor.audience || []).includes(id);
+  return talkInAudience(talkFloor.value, id);
 }
 const talkSuppressed = computed(() => {
   if (!isVoiceMode.value) return false;
@@ -3948,47 +3978,23 @@ const talkStatus = computed(() => {
 
 function canHearTalkOwner(ownerId: string) {
   if (!isVoiceMode.value) return true;
-  if (!inTalkAudience(myId.value) || !inTalkAudience(ownerId)) return false;
-  if (talkFloor.value.duplex === "half")
-    return !!talkFloor.value.holderId && ownerId === talkFloor.value.holderId;
-  return true;
+  return talkCanHear(talkFloor.value, myId.value, ownerId);
 }
 
 function talkReason(reason?: string) {
-  if (reason === "busy") return "有人正在讲话，暂时不能打断";
-  if (reason === "group") return "请先勾选至少一位组呼成员";
-  if (reason === "target") return "请先选择一位单呼对象";
-  if (reason === "audience") return "你不在这次呼叫里";
-  if (reason === "duplex") return "全双工直接开麦，不用抢话权";
-  return "这次没能切换呼叫";
+  return talkReasonText(reason);
 }
 
 function rememberTalkFloor(floor: Partial<TalkFloor> | null | undefined) {
-  const scope =
-    floor?.scope === "individual" ||
-    floor?.scope === "group" ||
-    floor?.scope === "all"
-      ? floor.scope
-      : "all";
-  const duplex =
-    floor?.duplex === "half" || floor?.duplex === "full"
-      ? floor.duplex
-      : "full";
-  const audience = floor?.audience || [];
-  talkFloor.value = {
-    scope,
-    duplex,
-    audience,
-    holderId: floor?.holderId || "",
-    locked: !!floor?.locked,
-  };
-  talkScope.value = scope;
-  talkDuplex.value = duplex;
-  talkPick.value = scope;
-  if (scope === "group")
-    talkGroupIds.value = audience.filter((id) => id !== myId.value);
-  if (scope === "individual")
-    talkTargetId.value = audience.find((id) => id !== myId.value) || "";
+  const next = normalizeTalkFloor(floor);
+  talkFloor.value = next;
+  talkScope.value = next.scope as TalkScope;
+  talkDuplex.value = next.duplex as TalkDuplex;
+  talkPick.value = next.scope as TalkScope;
+  if (next.scope === "group")
+    talkGroupIds.value = next.audience.filter((id) => id !== myId.value);
+  if (next.scope === "individual")
+    talkTargetId.value = next.audience.find((id) => id !== myId.value) || "";
 }
 
 async function sendTalk(body: {
@@ -3998,10 +4004,18 @@ async function sendTalk(body: {
   audience?: string[];
   force?: boolean;
 }) {
-  if (!talkServer || !meetingId) return null;
+  if (!meetingId) return null;
+  const viaWs = await ws.requestTalk(body);
+  if (viaWs?.floor) {
+    talkServer = true;
+    rememberTalkFloor(viaWs.floor);
+    return viaWs;
+  }
+  if (!talkServer) return null;
   try {
     const res = await postTalkFloor(meetingId, body);
     if (res.data?.floor) rememberTalkFloor(res.data.floor);
+    talkServer = true;
     return res.data ?? null;
   } catch {
     talkServer = false;
@@ -4342,6 +4356,39 @@ ws.onHands((ids) => {
   raisedHands.value = next;
 });
 ws.onReact((id, emoji) => showReaction(id, emoji));
+ws.onInk((payload) => annotationRef.value?.applyInk(payload));
+ws.onLaser((payload) => {
+  if (!payload.participantId) return;
+  annotationRef.value?.applyLaser(payload.participantId, !!payload.on, payload.x, payload.y);
+});
+ws.onMark((prefs) => {
+  if (!prefs.layout) return;
+  sharedWatermark.value = {
+    enabled: !!prefs.enabled,
+    text: prefs.text || "",
+    layout: prefs.layout,
+  };
+});
+const lobbyEntries = ref<LobbyEntry[]>([]);
+ws.onLobby((entries) => {
+  lobbyEntries.value = entries;
+});
+async function decideLobbyEntry(
+  action: "admit" | "reject",
+  userId: number,
+  name: string,
+) {
+  if (!meetingId) return;
+  try {
+    const res = await decideLobby(meetingId, action, userId);
+    if (res.data?.entries) lobbyEntries.value = res.data.entries;
+    ElMessage.success(
+      action === "admit" ? `已放行 ${name}` : `已拒绝 ${name}`,
+    );
+  } catch {
+    /* 拦截器已提示 */
+  }
+}
 
 watch([isVoiceMode, admitted], ([voice, ready]) => {
   if (voice && ready) void sendTalk({ action: "peek" });

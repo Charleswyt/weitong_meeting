@@ -68,8 +68,10 @@
             class="am-row"
           >
             <div class="am-row-time">
-              <span class="am-time-start">{{ clock(m.startedAt || m.startTime) }}</span>
-              <span class="am-time-end">— {{ formatTime(meetingEndIso(m)) || "--:--" }}</span>
+              <span class="am-time-range"
+                >{{ clock(m.startedAt || m.startTime) }} —
+                {{ formatTime(meetingEndIso(m)) || "--:--" }}</span
+              >
             </div>
             <div class="am-row-info">
               <div class="am-row-title-line">
@@ -97,8 +99,12 @@
                 >
               </div>
               <div class="am-row-no">
-                <span class="am-no-icon">#</span> 会议号
-                {{ m.meetingNo ? formatMeetingNo(m.meetingNo) : "尚未同步" }}
+                <span class="am-no-icon">#</span>
+                <span class="am-no-text"
+                  >会议号
+                  {{ m.meetingNo ? formatMeetingNo(m.meetingNo) : "尚未同步" }}</span
+                >
+                <span v-if="factLine(m)" class="am-row-facts">{{ factLine(m) }}</span>
               </div>
             </div>
             <div class="am-row-actions">
@@ -154,7 +160,11 @@
                 </button>
               </template>
               <template v-else>
-                <button class="am-btn-line" @click="handleRecord(m)">
+                <button
+                  v-if="hasRecording(m)"
+                  class="am-btn-line"
+                  @click="handleRecord(m)"
+                >
                   <i class="am-btn-icon ri-play-line" />查看录制
                 </button>
               </template>
@@ -216,6 +226,8 @@ import { getDict, dictLabelSync, dictTagTypeSync, DICT } from "@/api/dict";
 import { formatTime, meetingEndIso } from "@/utils/time";
 import { copyMeetingInvite, preJoinPath } from "@/utils/joinFlow";
 import { formatMeetingNo } from "@/utils/meetingNo";
+import { getRecordingList } from "@/api/recording";
+import { assistantRequest } from "@/api/assistant";
 
 const router = useRouter();
 const meetingStore = useMeetingStore();
@@ -272,9 +284,44 @@ function groupLabel(iso: string) {
   return `${week} ${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
-// 原型的时间列两行：起始 HH:mm（18/Bold）+「— 结束 HH:mm」（13/Regular）。格式化只走 utils/time。
 function clock(iso: string) {
   return isNaN(new Date(iso).getTime()) ? "--:--" : formatTime(iso);
+}
+
+const readyRecordingIds = ref(new Set<string>());
+const meetingFacts = ref<
+  Record<string, { transcription: boolean; minutes: boolean; assistantRecording: boolean }>
+>({});
+let enrichGen = 0;
+
+function hasCloudRecording(m: MeetingVo) {
+  const id = m.thirdPartyMeetingId;
+  return !!id && readyRecordingIds.value.has(id);
+}
+
+function hasRecording(m: MeetingVo) {
+  return (
+    hasCloudRecording(m) ||
+    m.recordingState === "ready" ||
+    !!meetingFacts.value[String(m.id)]?.assistantRecording
+  );
+}
+
+function isPast(m: MeetingVo) {
+  return !isRunning(m) && !isScheduled(m);
+}
+
+function factLine(m: MeetingVo) {
+  if (!isPast(m)) return "";
+  const fact = meetingFacts.value[String(m.id)];
+  const parts: string[] = [];
+  if (typeof m.participantCount === "number") parts.push(`${m.participantCount} 人参加`);
+  if (fact) {
+    parts.push(fact.transcription ? "已开转录" : "未开转录");
+    parts.push(fact.minutes ? "有纪要" : "无纪要");
+  }
+  if (hasRecording(m)) parts.push("有录制");
+  return parts.join(" · ");
 }
 
 function isSelfIn(m: MeetingVo) {
@@ -347,6 +394,8 @@ async function load() {
     ]);
     upcomingList.value = upcoming.rows || [];
     historyList.value = history.rows || [];
+    void loadRecordings();
+    void enrichHistory(history.rows || []);
 
     const running = await getMeetingList({
       pageNum: 1,
@@ -440,8 +489,69 @@ function goDetail(m: MeetingVo) {
   showDetail.value = true;
 }
 
-// 画布上每场历史会议都有「查看录制」，但录制是否有货取决于这场会到底建没建成：
+async function loadRecordings() {
+  try {
+    const recordings = await getRecordingList({ pageNum: 1, pageSize: 100, days: 90 });
+    const ready = new Set<string>();
+    for (const row of recordings.rows || []) {
+      if (row.meetingId && row.playbackUrl) ready.add(row.meetingId);
+    }
+    readyRecordingIds.value = ready;
+  } catch {
+    readyRecordingIds.value = new Set();
+  }
+}
+
+async function enrichHistory(rows: MeetingVo[]) {
+  const gen = ++enrichGen;
+  const queue = rows.filter((m) => m.id && isPast(m));
+  const next = { ...meetingFacts.value };
+  const worker = async () => {
+    while (gen === enrichGen && queue.length) {
+      const m = queue.shift();
+      if (!m) return;
+      try {
+        const res = await assistantRequest(
+          `meetings/${m.id}/state`,
+          {},
+          m.meetingNo || undefined,
+        );
+        const data = (await res.json()) as {
+          captions?: unknown[];
+          minutes?: { body?: string } | null;
+          minutesStatus?: string;
+          transcription?: { active?: boolean };
+          files?: Array<{ status?: string }>;
+          managedCaptures?: Array<{ readyFiles?: number }>;
+        };
+        if (gen !== enrichGen) return;
+        const files = data.files || [];
+        const captures = data.managedCaptures || [];
+        next[String(m.id)] = {
+          transcription:
+            (data.captions?.length ?? 0) > 0 ||
+            !!data.transcription?.active ||
+            data.minutesStatus === "ready" ||
+            !!data.minutes?.body,
+          minutes: data.minutesStatus === "ready" || !!data.minutes?.body,
+          assistantRecording:
+            files.some((f) => f.status === "ready") ||
+            captures.some((c) => (c.readyFiles ?? 0) > 0),
+        };
+        meetingFacts.value = { ...next };
+      } catch {
+        /* 没权限或助手未就绪时不编造转录、纪要状态 */
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+}
+
 function handleRecord(m: MeetingVo) {
+  if (hasCloudRecording(m) && m.thirdPartyMeetingId) {
+    router.push(`/recordings/play/${encodeURIComponent(m.thirdPartyMeetingId)}`);
+    return;
+  }
   replayMeeting.value = m;
 }
 
@@ -614,20 +724,26 @@ onMounted(() => {
 
 .am-row-time {
   display: flex;
-  flex-direction: column;
-  width: 112px;
+  align-items: center;
   flex-shrink: 0;
 }
 
-.am-time-start {
-  font-size: 18px;
+.am-time-range {
+  font-size: 15px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
-.am-time-end {
-  font-size: 13px;
-  color: var(--text-muted);
+.am-row-facts {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.am-row-facts::before {
+  content: "·";
+  margin-right: 8px;
 }
 
 .am-row-info {
@@ -717,8 +833,14 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   font-size: 13px;
   color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.am-no-text {
+  flex-shrink: 0;
 }
 
 .am-no-icon {

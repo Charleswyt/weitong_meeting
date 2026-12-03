@@ -188,14 +188,6 @@ export async function createBgBlurTrack(
   let adaptiveInferenceIntervalMs = MIN_INFERENCE_INTERVAL_MS
   let inferenceRect = containedRect(width, height, INFERENCE_SIZE, INFERENCE_SIZE)
 
-  // 临时诊断：每秒报告实际出帧率，并记录 tick 之间的最大空档。
-  // 空档到几十秒 = 标签页被后台节流（canvas 轨的帧只能由 JS 定时器驱动）。
-  let diagFrameCount = 0
-  let diagLastReportAt = performance.now()
-  const diagReportIntervalMs = 1000
-  let diagLastTickAt = performance.now()
-  let diagMaxGapMs = 0
-
   function recordInference(elapsedMs: number) {
     // 单次耗时先钳住再进 EMA：一次异常慢的推理不该把间隔永久拉到天花板。
     const bounded = Math.min(elapsedMs, MAX_INFERENCE_INTERVAL_MS / INFERENCE_COST_HEADROOM)
@@ -246,9 +238,6 @@ export async function createBgBlurTrack(
     if (!running) return
     schedule()
     const now = performance.now()
-    const gap = now - diagLastTickAt
-    if (gap > diagMaxGapMs) diagMaxGapMs = gap
-    diagLastTickAt = now
     if (now - lastDraw < minInterval - 1) return
     lastDraw = now
     try {
@@ -259,15 +248,6 @@ export async function createBgBlurTrack(
       compositeFrame()
       // 对齐三方：手动帧请求模式，显式生产一帧
       manualTrack.requestFrame?.()
-      // 临时诊断：计数 + 每秒报告（带最大空档与可见性）
-      diagFrameCount++
-      if (now - diagLastReportAt >= diagReportIntervalMs) {
-        const elapsed = now - diagLastReportAt
-        const fps = (diagFrameCount * 1000 / elapsed).toFixed(1)
-        console.info(`[vb-diag] 出帧率=${fps}fps 推理间隔=${adaptiveInferenceIntervalMs.toFixed(0)}ms segmenting=${segmenting} 最大空档=${diagMaxGapMs.toFixed(0)}ms 可见=${document.visibilityState}`)
-        diagFrameCount = 0
-        diagLastReportAt = now
-      }
     } catch {
       if (segmenting) {
         // 运行中失效（GPU 上下文丢失等）：停止推理、释放分割器，转为原帧直出，
@@ -308,7 +288,6 @@ export async function createBgBlurTrack(
     video.srcObject = null
     // 源轨道由本会话独吞消费，停掉它才算真正关掉采集管线。
     sourceTrack.stop()
-    console.info('[vb] disposed')
   }
 
   return { track, dispose, sourceFrames: () => video.getVideoPlaybackQuality?.().totalVideoFrames ?? null }

@@ -17,6 +17,23 @@
     </div>
 
     <div class="mp-body">
+      <div v-if="isSelfHost && lobbyEntries.length" class="mp-lobby">
+        <div class="mp-lobby-head">
+          <span>等候室</span>
+          <em>{{ lobbyEntries.length }}</em>
+        </div>
+        <div
+          v-for="e in lobbyEntries"
+          :key="'lobby-' + e.userId"
+          class="mp-lobby-row"
+        >
+          <div class="mp-lobby-name" :title="e.displayName">{{ e.displayName }}</div>
+          <div class="mp-lobby-actions">
+            <button type="button" class="mp-lobby-admit" @click="$emit('lobby-admit', e.userId, e.displayName)">放行</button>
+            <button type="button" class="mp-lobby-reject" @click="$emit('lobby-reject', e.userId, e.displayName)">拒绝</button>
+          </div>
+        </div>
+      </div>
       <div
         v-for="r in filteredRows"
         :key="r.key"
@@ -251,6 +268,7 @@ const props = defineProps<{
   activeKey: string;
   /** 当前登录用户是否是主持人（决定是否显示全员静音 / 移出按钮） */
   isSelfHost?: boolean;
+  lobbyEntries?: Array<{ userId: number; displayName: string; requestedAtMs: number }>;
   registerCanvas?: (id: string, el: HTMLCanvasElement | null) => void;
   selfStream?: MediaStream | null;
   netText: string;
@@ -265,7 +283,11 @@ defineEmits<{
   (e: "mute-all"): void;
   (e: "kick", participantId: string, name: string): void;
   (e: "rename-self", currentName: string): void;
+  (e: "lobby-admit", userId: number, name: string): void;
+  (e: "lobby-reject", userId: number, name: string): void;
 }>();
+
+const lobbyEntries = computed(() => props.lobbyEntries || []);
 
 const keyword = ref("");
 const netBars = computed(() => {
@@ -886,5 +908,74 @@ function rateTooltip(r: MemberRow) {
 }
 .mp-primary:active {
   transform: translateY(0.5px);
+}
+.mp-lobby {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--warning-bg, #fff7e8);
+  border: 1px solid var(--warning-border, #fde68a);
+}
+.mp-lobby-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--warning-text, #b45309);
+}
+.mp-lobby-head em {
+  font-style: normal;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(180, 83, 9, 0.12);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mp-lobby-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.mp-lobby-row + .mp-lobby-row {
+  border-top: 1px solid rgba(180, 83, 9, 0.12);
+}
+.mp-lobby-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mp-lobby-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+.mp-lobby-admit,
+.mp-lobby-reject {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mp-lobby-admit {
+  color: var(--primary-text, #165dff);
+  border-color: transparent;
+  background: var(--primary-soft, rgba(22, 93, 255, 0.12));
+  font-weight: 600;
+}
+.mp-lobby-reject {
+  color: var(--danger-text, #dc2626);
 }
 </style>

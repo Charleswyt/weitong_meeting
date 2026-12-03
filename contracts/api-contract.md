@@ -933,8 +933,11 @@ WS 这条是冗余、正确性以 REST 为准，理由与 `media` 同（WS 未�
 
 先澄清一个易混点：成员面板的**「等候入场」不是等候室**——它是"受邀但未入会"的名册分组，
 数据源是本域 `meeting_participant` × 在线 `participants` 比对，**本域可实现**（见 6.3 `invited`）。
-真正的等候室**已于 2026-09-29 按第 10 项在本域实现**（见 6.4.33）：三方没有准入接口，
-但"要不要把这个端真的放进三方"是我方后端的决定，所以门禁做在这一侧。
+真正的等候室**已于 2026-09-29 按第 10 项在本域实现**（见 6.4.33），并在 2026-12-04 改为主持人逐个放行：
+`allowWaiting=1` 时，非主持人入会先进入本域等候室（`waiting=true`，不进三方）；主持人通过
+`POST /meetings/{id}/lobby/admit|reject` 放行或拒绝，WS `lobby` / `lobby_decision` 同步名单。
+批注/激光笔/水印走 WS `ink`/`laser`/`mark`；语音对讲除 REST `/talk` 外也可走 WS `talk`（回 `talk_result`）。
+会后跟进落本库 `meeting_followup`，接口见 `/meetings/{id}/followups*` 与 `/meetings/followups/reminders`。
 
 - 会议锁定、主持人强制禁言 —— 上游无能力，未接入前不做控件
 - 预约弹窗的「受邀成员」选择区：本轮按需求冻结（不接入、不演示），入会准入不受邀请名单约束

@@ -58,13 +58,13 @@ const joinName = computed(() =>
 
 const heading = computed(() => {
   if (needPassword.value) return '请输入入会密码'
-  if (waitingForHost.value) return '正在等待主持人'
+  if (waitingForHost.value) return '正在等候室'
   if (failed.value) return '没能进入会议'
   return meeting.value?.title || (isQuick.value ? '正在开始' : '正在进入')
 })
 const subline = computed(() => {
   if (needPassword.value) return '该会议已开启密码保护，请输入主持人提供的入会密码'
-  if (waitingForHost.value) return '主持人进入后会自动带你进去'
+  if (waitingForHost.value) return '已进入等候室，请等待主持人同意入会'
   if (failed.value) return failText.value || '请返回后重试'
   const no = meeting.value?.meetingNo
   return no ? `会议号 ${no}` : '使用已保存的摄像头和麦克风'
@@ -223,7 +223,7 @@ async function handleJoin(password?: string) {
       needPassword.value = false
       waitingForHost.value = true
       if (Date.now() + HOST_WAIT_RETRY_MS > deadline) {
-        fail('主持人尚未入会，请稍后再试')
+        fail('等候室等待超时，请稍后再试或联系主持人')
         return
       }
       if (await waitOrCancel(HOST_WAIT_RETRY_MS)) {
@@ -246,6 +246,10 @@ async function handleJoin(password?: string) {
     if (msg.includes('密码')) {
       needPassword.value = true
       pwdError.value = msg
+      return
+    }
+    if (msg.includes('未同意') || msg.includes('拒绝')) {
+      if (!disposed) fail(msg || '主持人未同意你进入这场会议', false)
       return
     }
     if (!disposed) fail('没能进入会议，请返回后重试', false)

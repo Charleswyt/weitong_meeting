@@ -14,22 +14,8 @@ import (
 	"cloud-conference-backend/internal/service"
 )
 
-// 两边都不成立才拦，宁可让成员进会也别把人永久关在门外。
-func (c *Controller) hostInMeeting(ctx context.Context, local *entity.MeetingAppointment, roomKey int64) bool {
-	if local.Status == consts.MeetingStatusRunning {
-		return true
-	}
-	hostUid, ok := c.hostUserId(ctx, local)
-	if !ok {
-		return false
-	}
-	_, in := c.registry.Session(roomKey, hostUid)
-	return in
-}
-
 // hostUserId 解析主持人的本库用户 id，口径与 service.CanManage 保持一致：
-// 预约单记了三方主持人账号就按账号反查；没记（建会人自己没有三方账号）时主持人就是建会人。
-// 之前这里对空账号直接返回失败，于是建会人亲自入会后，成员永远被挡在"等待主持人"页。
+// 预约单记了三方主持人账号就按账号反查；没记时主持人就是建会人。
 func (c *Controller) hostUserId(ctx context.Context, local *entity.MeetingAppointment) (int64, bool) {
 	if local.HostThirdPartyAccount == "" {
 		return local.CreatorId, local.CreatorId != 0

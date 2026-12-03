@@ -122,6 +122,13 @@ type Room struct {
 	// hands 是当前举着手的人，participantId → 本系统用户。离开时放下。
 	hands   map[string]int64
 	handsMu sync.Mutex
+	// board 是这场会共享的批注、激光笔和水印，只活在这场会的内存里。
+	boardMu sync.Mutex
+	ink     []inkStroke
+	lasers  map[string]laserDot
+	mark    *boardMark
+	// lobby 是 allowWaiting 开启后的等候室：未放行前不进三方。
+	lobby *lobbyState
 	// lastClockSent 只由 poll 协程读写，把对时广播压到几秒一次。
 	lastClockSent time.Time
 }
@@ -177,12 +184,16 @@ func (h *Hub) Serve(r *ghttp.Request) {
 
 	room := h.bindClient(meetingId, ws, userId)
 	room.pushHands(ws)
+	room.pushBoard(ws)
+	room.pushLobby(ws)
+	room.pushTalk(ws)
 	room.readPump(ws, userId)
 	if pid := h.unbindClient(meetingId, ws); pid != "" {
 		room.broadcast(WsEvent{Type: "hand", Data: map[string]interface{}{
 			"participantId": pid,
 			"raised":        false,
 		}})
+		room.clearLaser(pid)
 	}
 	ws.Close()
 }
@@ -775,6 +786,37 @@ func (room *Room) readPump(ws *ghttp.WebSocket, userId int64) {
 			room.send(ws, WsEvent{Type: "react", Data: map[string]interface{}{
 				"participantId": sess.ParticipantId,
 				"emoji":         payload.Emoji,
+			}})
+		case "ink":
+			room.applyInk(ws, evt.Data)
+		case "laser":
+			room.applyLaser(ws, sess.ParticipantId, evt.Data)
+		case "mark":
+			room.applyMark(ws, evt.Data)
+		case "talk":
+			var payload struct {
+				RequestId string   `json:"requestId"`
+				Action    string   `json:"action"`
+				Scope     string   `json:"scope"`
+				Duplex    string   `json:"duplex"`
+				Audience  []string `json:"audience"`
+				Force     bool     `json:"force"`
+			}
+			if b, _ := json.Marshal(evt.Data); json.Unmarshal(b, &payload) != nil {
+				continue
+			}
+			floor, granted, reason := room.hub.ApplyTalk(room.meetingId, sess.ParticipantId, TalkCommand{
+				Action:   payload.Action,
+				Scope:    payload.Scope,
+				Duplex:   payload.Duplex,
+				Audience: payload.Audience,
+				Force:    payload.Force,
+			})
+			room.sendOne(ws, WsEvent{Type: "talk_result", Data: map[string]interface{}{
+				"requestId": payload.RequestId,
+				"granted":   granted,
+				"reason":    reason,
+				"floor":     floor,
 			}})
 		}
 	}

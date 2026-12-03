@@ -1,6 +1,10 @@
 package websocket
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/gogf/gf/v2/net/ghttp"
+)
 
 // TalkFloor 是语音对讲的呼叫。空 Audience 且 Scope 为 all 表示全呼，迟到的人也在范围内。
 // 全双工没有独占话权；半双工由 HolderId 独占，Locked 表示这次发言不能被强制打断。
@@ -193,6 +197,19 @@ func (h *Hub) ApplyTalk(meetingId int64, selfId string, cmd TalkCommand) (TalkFl
 		h.BroadcastControl(meetingId, 0, WsEvent{Type: "talk", Data: floor})
 	}
 	return floor, granted, reason
+}
+
+func (room *Room) pushTalk(ws *ghttp.WebSocket) {
+	room.talkMu.Lock()
+	floor := room.talk
+	if floor.Audience == nil {
+		floor.Audience = []string{}
+	}
+	if floor.Scope == "" {
+		floor = idleFloor()
+	}
+	room.talkMu.Unlock()
+	room.sendOne(ws, WsEvent{Type: "talk", Data: floor})
 }
 
 func talkChanged(a, b TalkFloor) bool {

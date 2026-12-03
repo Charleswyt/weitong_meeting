@@ -394,6 +394,7 @@ import type { ComposeTaskRecord } from "@/utils/offlineCompose/composeQueue";
 import type { ComposeOutcome } from "@/utils/offlineCompose/engine";
 import { useMediaSettings } from "@/composables/useMediaSettings";
 import { useViewport } from "@/composables/useViewport";
+import { listDueFollowups } from "@/api/followup";
 
 const route = useRoute();
 const router = useRouter();
@@ -658,6 +659,28 @@ const meetingDurationText = computed(() => {
   return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
 });
 
+const remindedIds = new Set<string>();
+let followRemindTimer: number | null = null;
+
+async function pollFollowReminders() {
+  if (!userStore.token) return;
+  try {
+    const res = await listDueFollowups();
+    for (const item of res.data || []) {
+      const key = `${item.meetingId}:${item.id}:${item.remindAt || ""}`;
+      if (remindedIds.has(key)) continue;
+      remindedIds.add(key);
+      ElMessage({
+        type: "warning",
+        duration: 8000,
+        message: `跟进提醒：${item.title || "会议"} · ${item.matter}`,
+      });
+    }
+  } catch {
+    /* 旧云端没有提醒接口时静默 */
+  }
+}
+
 onMounted(() => {
   if (userStore.token && !userStore.userInfo) {
     userStore.fetchUserInfo().catch(() => {});
@@ -674,6 +697,15 @@ onMounted(() => {
   void ensureStoragePersisted();
   // 进页静默检测：已授权会刷新设备名；未询问不弹框。
   void runDeviceCheck(false);
+  void pollFollowReminders();
+  followRemindTimer = window.setInterval(() => void pollFollowReminders(), 60_000);
+});
+
+onBeforeUnmount(() => {
+  if (followRemindTimer !== null) {
+    window.clearInterval(followRemindTimer);
+    followRemindTimer = null;
+  }
 });
 
 const menus = computed(() => {
