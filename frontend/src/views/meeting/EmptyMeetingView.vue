@@ -22,7 +22,7 @@
           @keyup.enter="handleJoin"
         />
         <button class="empty-join-btn" :disabled="!meetingNumber || joining" @click="handleJoin">
-          {{ joining ? '加入中…' : '进入会议' }}
+          {{ joining ? '加入中…' : '加入' }}
         </button>
       </div>
     </div>
@@ -96,19 +96,26 @@ async function handleJoin() {
 
 .empty-join-row {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   align-items: center;
+  width: min(360px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 0;
 }
 
 .empty-join-input {
-  width: 260px;
-  padding: 10px 16px;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 40px;
+  padding: 0 14px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--bg-input);
   color: var(--text-primary);
   font-size: 15px;
   outline: none;
+  box-sizing: border-box;
 }
 
 .empty-join-input:focus {
@@ -116,18 +123,41 @@ async function handleJoin() {
 }
 
 .empty-join-btn {
-  padding: 10px 24px;
+  flex-shrink: 0;
+  height: 40px;
+  padding: 0 14px;
   background: var(--primary);
   color: #fff;
   border: none;
   border-radius: 8px;
-  font-size: 15px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .empty-join-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+@media (max-width: 767px) {
+  .empty-meeting-page {
+    min-height: calc(100dvh - var(--mobile-top-h, 52px) - var(--mobile-nav-h, 56px) - var(--safe-top) - var(--safe-bottom));
+    padding: 16px;
+    box-sizing: border-box;
+  }
+  .empty-title {
+    font-size: 20px;
+  }
+  .empty-join-row {
+    width: 100%;
+    max-width: 100%;
+  }
+  .empty-join-btn {
+    min-width: 64px;
+    padding: 0 12px;
+  }
 }
 </style>

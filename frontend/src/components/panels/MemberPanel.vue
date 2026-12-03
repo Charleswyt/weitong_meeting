@@ -251,6 +251,8 @@ export interface MemberRow {
   resolution?: string;
   /** 是否正在共享屏幕 */
   sharing?: boolean;
+  /** 本端后摄副路格子（绑 secondaryStream，不订远端） */
+  secondaryCamera?: boolean;
   /** 实测延迟（本端为 RTT，远端为端到端接收延迟，单位 ms） */
   delayMs?: number | null;
   /** 视频编码格式（用于悬浮提示） */

@@ -80,6 +80,51 @@
     bottom: calc(12px + var(--safe-bottom) + var(--mobile-nav-h)) !important;
     width: auto !important;
   }
+
+  /* 自定义加入会议等弹窗：左右留白，避免贴边；按钮略缩小 */
+  .modal-overlay {
+    padding: 16px !important;
+    align-items: center !important;
+    box-sizing: border-box;
+  }
+  .modal-box {
+    width: min(440px, calc(100vw - 32px)) !important;
+    max-width: calc(100vw - 32px) !important;
+    margin: 0 auto !important;
+    box-sizing: border-box !important;
+  }
+  .modal-header,
+  .modal-body,
+  .modal-footer {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+  }
+  .modal-header {
+    padding-top: 12px !important;
+    padding-bottom: 12px !important;
+    min-height: 48px;
+  }
+  .modal-body {
+    padding-top: 16px !important;
+    padding-bottom: 16px !important;
+  }
+  .modal-footer {
+    padding-top: 12px !important;
+    padding-bottom: 12px !important;
+  }
+  .btn-cancel,
+  .btn-confirm {
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 12px !important;
+    font-size: 13px !important;
+    border-radius: 9px !important;
+    white-space: nowrap !important;
+    flex-shrink: 0;
+  }
+  .btn-confirm i {
+    font-size: 14px;
+  }
 }
 
 /* 手机、窄折、宽折、双折、三折：底栏 App，而不是把弹窗留在屏幕中间。 */

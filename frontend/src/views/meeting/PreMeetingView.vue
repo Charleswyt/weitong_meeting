@@ -346,4 +346,36 @@ async function handleJoin(password?: string) {
   margin-top: 6px;
   min-width: 120px;
 }
+
+@media (max-width: 767px) {
+  .gate-root {
+    min-height: calc(100dvh - var(--mobile-top-h, 52px) - var(--mobile-nav-h, 56px) - var(--safe-top) - var(--safe-bottom));
+    padding: 20px max(16px, var(--safe-left)) 24px max(16px, var(--safe-right));
+    box-sizing: border-box;
+  }
+  .gate-card {
+    width: 100%;
+    max-width: 100%;
+    padding: 28px 18px;
+    box-sizing: border-box;
+  }
+  .gate-title {
+    font-size: 20px;
+  }
+  .gate-btn {
+    margin-top: 18px;
+    min-width: 112px;
+    height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+    border-radius: 10px;
+  }
+  .gate-pwd-actions {
+    flex-wrap: wrap;
+  }
+  .gate-pwd-actions .gate-btn {
+    min-width: 0;
+    flex: 1 1 120px;
+  }
+}
 </style>

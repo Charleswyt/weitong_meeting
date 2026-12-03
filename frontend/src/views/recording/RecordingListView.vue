@@ -1202,4 +1202,64 @@ onMounted(() => {
   font-size: 13px;
   color: var(--text-muted);
 }
+
+@media (max-width: 767px) {
+  .rec-page {
+    padding-bottom: calc(16px + var(--safe-bottom, 0px));
+  }
+  .rec-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 12px 14px 0;
+  }
+  .rec-tabs {
+    gap: 18px;
+  }
+  .rec-tab {
+    font-size: 14px;
+    gap: 6px;
+    padding-bottom: 8px;
+  }
+  .rec-toolbar-right {
+    width: 100%;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  .rec-filter {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: 7.5em;
+    height: 36px;
+    padding: 0 8px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .rec-search-group {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 8px;
+  }
+  .rec-search-wrap {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+  .rec-search {
+    height: 36px;
+    font-size: 14px;
+  }
+  .rec-search-btn {
+    flex-shrink: 0;
+    height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .rec-grid {
+    padding: 14px 14px 0;
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+}
 </style>

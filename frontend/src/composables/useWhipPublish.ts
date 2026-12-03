@@ -92,6 +92,8 @@ export interface PublishOptions {
   targetBitrateKbps?: number
   delivery?: import('@/utils/videoDelivery').VideoDelivery
   mediaLabel?: string
+  /** 同人多路 camera 车道；空按 primary。 */
+  lane?: 'primary' | 'secondary'
   onState?: (state: RTCPeerConnectionState) => void
   /**
    * 发送实测码率（kbps，SI）、编码器目标码率（kbps，取不到为 0）与实测帧率（取不到为 0）。
@@ -189,6 +191,7 @@ export function useWhipPublish(getMeetingId: () => number) {
       targetBitrateKbps: opts.delivery?.transportMode === 'cloud' ? opts.delivery.targetBitrateKbps : videoCapKbps,
       ...(opts.delivery && { transportMode: opts.delivery.transportMode, encodingStrategy: opts.delivery.encodingStrategy }),
       mediaLabel: opts.mediaLabel ?? '',
+      ...(opts.lane ? { lane: opts.lane } : {}),
     })
     const { publicationId: newPubId, whipPath, sourceType } = created.data ?? {}
     if (!newPubId || !whipPath) {

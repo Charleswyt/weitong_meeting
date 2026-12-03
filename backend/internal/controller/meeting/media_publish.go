@@ -89,11 +89,16 @@ func (c *Controller) CreatePublication(r *ghttp.Request) {
 	if req.EncodingStrategy != "" && !(thirdparty.OceanFederation() && payload["transportMode"] == "original") {
 		payload["encodingStrategy"] = req.EncodingStrategy
 	}
+	lane := normalizePublicationLane(req.MediaKind, req.Lane)
 	// 页面刷新会丢掉前端的 RTCPeerConnection，旧发布在三方还挂着；
-	// 不清掉的话新建同类发布会被卡住，且现场留下永远 not-ready 的僵尸流。
+	// 只清「同人 + 同类 + 同 lane」的僵尸，避免第二路 camera 顶掉第一路。
 	if state := room.State(); state != nil {
 		for _, old := range state.Publications {
 			if old.ParticipantId != sess.ParticipantId || old.MediaKind != req.MediaKind {
+				continue
+			}
+			oldLane := normalizePublicationLane(old.MediaKind, room.WhipLane(old.PublicationId))
+			if !samePublicationLane(lane, oldLane) {
 				continue
 			}
 			if _, err := c.adapter.StopPublication(r.Context(), sess.ParticipantToken, old.PublicationId); err != nil {
@@ -119,6 +124,7 @@ func (c *Controller) CreatePublication(r *ghttp.Request) {
 		UserId:           userId,
 		CloudCompression: thirdparty.OceanFederation() && payload["transportMode"] == "cloud",
 		AuthBearer:       sess.ParticipantToken, // 公网会议 WHIP 要 Bearer；Ocean 预授权 URL 忽略此字段
+		Lane:             lane,
 	})
 	// 船端浏览器这一路要过船内的 RK 接收槽。三方自己的次序是"先把槽武装起来，再接上实时轨道"
 	// （其注释原文：the RK reader cannot miss the only startup IDR），所以赶在把地址交给浏览器之前调。
@@ -131,6 +137,26 @@ func (c *Controller) CreatePublication(r *ghttp.Request) {
 		WhipPath:      "/api/v1/meetings/" + strconv.FormatInt(req.Id, 10) + "/publications/" + pubId + "/whip",
 		SourceType:    sourceType,
 	}, "操作成功")
+}
+
+// normalizePublicationLane 把客户端 lane 归一：camera 允许 primary/secondary；其余种类恒 primary。
+// 空串与未知值按 primary，兼容旧客户端。
+func normalizePublicationLane(mediaKind, lane string) string {
+	lane = strings.TrimSpace(strings.ToLower(lane))
+	if mediaKind == "camera" && lane == "secondary" {
+		return "secondary"
+	}
+	return "primary"
+}
+
+func samePublicationLane(a, b string) bool {
+	if a == "" {
+		a = "primary"
+	}
+	if b == "" {
+		b = "primary"
+	}
+	return a == b
 }
 
 // publicationSourceType 决定这次发布向三方申报哪种来源，以及要不要带设备号。

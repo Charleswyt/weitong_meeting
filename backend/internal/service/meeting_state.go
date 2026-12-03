@@ -129,6 +129,16 @@ func BuildMeetingStateVo(meetingId int64, resp *thirdparty.MeetingResponse, room
 		hasVideo := pubHasVideo(pub)
 		hasAudio := pubHasAudio(pub)
 		videoChannel := VideoLegChannel(pub)
+		lane := ""
+		if room != nil {
+			lane = room.WhipLane(pub.PublicationId)
+		}
+		if lane == "" && strings.Contains(pub.MediaLabel, "后摄") {
+			lane = "secondary"
+		}
+		if lane == "" {
+			lane = "primary"
+		}
 		sv := model.StreamVo{
 			VideoStats:    pub.VideoStats,
 			TransportMode: pub.TransportMode, EncodingStrategy: pub.EncodingStrategy, Revision: pub.Revision, TargetBitrateKbps: pub.TargetBitrateKbps,
@@ -152,6 +162,8 @@ func BuildMeetingStateVo(meetingId int64, resp *thirdparty.MeetingResponse, room
 			CompressionEstimated: pub.CompressionEstimated(),
 			VideoCodec:           pub.VideoCodec(),
 			VideoChannel:         videoChannel,
+			MediaLabel:           pub.MediaLabel,
+			Lane:                 lane,
 			Active:               pubReady(pub),
 		}
 		base := "/api/v1/meetings/" + strconv.FormatInt(meetingId, 10) + "/media/" + streamId

@@ -735,6 +735,27 @@ export async function acquireFacingCamera(
   }
 }
 
+export type DualCameraTracks = {
+  front: MediaStreamTrack
+  rear: MediaStreamTrack
+}
+
+/**
+ * 同时打开前后摄。任一失败则停掉已开的轨并返回 null（常见于 iOS 系统限制）。
+ */
+export async function acquireDualCameras(
+  p: UserSettingsVo | null,
+): Promise<DualCameraTracks | null> {
+  const front = await acquireFacingCamera('user', p)
+  if (!front) return null
+  const rear = await acquireFacingCamera('environment', p)
+  if (!rear) {
+    try { front.stop() } catch { /* ignore */ }
+    return null
+  }
+  return { front, rear }
+}
+
 function audioAttempts(p: UserSettingsVo | null): Array<MediaTrackConstraints | boolean> {
   const id = pinnedMicId(p?.microphoneDeviceId)
   // 先按设置页试麦的宽松约束开：只点设备、不写处理开关。

@@ -504,12 +504,20 @@
               />
               <!-- 共享中：本端主画面优先显示屏幕轨，不回落到摄像头人像。 -->
               <video
-                v-else-if="!r.strip && r.isSelf && sharing && shareStream"
+                v-else-if="!r.strip && r.isSelf && sharing && shareStream && !r.secondaryCamera"
                 class="im-video"
                 autoplay
                 playsinline
                 muted
                 :srcObject="shareStream"
+              />
+              <video
+                v-else-if="r.isSelf && r.secondaryCamera && secondaryStream"
+                class="im-video"
+                autoplay
+                playsinline
+                muted
+                :srcObject="secondaryStream"
               />
               <video
                 v-else-if="!r.strip && r.isSelf"
@@ -530,7 +538,7 @@
                 :srcObject="shareStream"
               />
               <video
-                v-else-if="r.strip && r.isSelf && selfVideoLive"
+                v-else-if="r.strip && r.isSelf && selfVideoLive && !r.secondaryCamera"
                 class="im-video"
                 autoplay
                 playsinline
@@ -942,7 +950,22 @@
           @click="flipCamera"
         >
           <i class="ri-camera-switch-line" /><span>{{
-            cameraFacing === "environment" ? "后摄" : "前摄"
+            dualCameraOn
+              ? "互换"
+              : cameraFacing === "environment"
+                ? "后摄"
+                : "前摄"
+          }}</span>
+        </button>
+        <button
+          v-if="handheld && cameraOn && !isVoiceMode"
+          class="im-btn"
+          :class="{ 'im-btn-on': dualCameraOn }"
+          :disabled="dualBusy"
+          @click="toggleDualCamera"
+        >
+          <i class="ri-camera-lens-line" /><span>{{
+            dualCameraOn ? "双摄开" : "双摄"
           }}</span>
         </button>
         <button
@@ -1403,6 +1426,7 @@ import {
   setOutputRoute,
 } from "@/utils/playbackOutput";
 import {
+  acquireDualCameras,
   acquireFacingCamera,
   acquireMicrophoneTrack,
   micTrackAudible,
@@ -1704,6 +1728,8 @@ const whipScreen = useWhipPublish(() => meetingId);
 // 三方逆向（meeting.js restartMicrophonePublication）：麦克风是**独立的 mediaKind:'audio' WHIP 发布**，
 // 不跟 camera 捆在一条 RTCPeerConnection 里——捆绑的音轨三方媒体服务器不转发，对端听不见。
 const whipAudio = useWhipPublish(() => meetingId);
+// 后摄副路：与主路同为 camera，靠 lane=secondary 与主路并存（后端按 lane 清理）。
+const whipSecondary = useWhipPublish(() => meetingId);
 
 const meetingId = Number(route.params.id || meetingStore.meetingId || 0);
 
@@ -1791,6 +1817,9 @@ const handheld = isHandheld();
 const speakerRoute = ref(outputRoute());
 const headsetAvailable = ref(false);
 const cameraFacing = ref<"user" | "environment">("user");
+const dualCameraOn = ref(false);
+const dualBusy = ref(false);
+const secondaryStream = ref<MediaStream | null>(null);
 let knownHeadsetIds = new Set<string>();
 let latestHeadset: HeadsetRoute | null = null;
 const routeLabel = computed(() =>
@@ -1997,8 +2026,43 @@ let flippingCamera = false;
 async function flipCamera() {
   if (flippingCamera || !cameraOn.value) return;
   flippingCamera = true;
-  const next = cameraFacing.value === "user" ? "environment" : "user";
   try {
+    // 双摄开启时：互换主副轨，避免再走「停一路再开一路」。
+    if (dualCameraOn.value && secondaryStream.value && selfStream.value) {
+      const primary = selfStream.value.getVideoTracks()[0];
+      const secondary = secondaryStream.value.getVideoTracks()[0];
+      if (!primary || !secondary) {
+        ElMessage.warning("没有可互换的镜头");
+        return;
+      }
+      selfStream.value.removeTrack(primary);
+      secondaryStream.value.removeTrack(secondary);
+      selfStream.value.addTrack(secondary);
+      secondaryStream.value.addTrack(primary);
+      cameraFacing.value =
+        cameraFacing.value === "user" ? "environment" : "user";
+      bindSelfVideoLiveEvents(selfStream.value);
+      faceRoi.attachStream(selfStream.value);
+      refreshSelfVideoLive();
+      if (selfRef.value) attachSelf(selfRef.value);
+      try {
+        if (whip.published() && whip.canReplaceVideoTrack(secondary))
+          await whip.replaceVideoTrack(secondary);
+        else await publishCamera();
+        if (
+          whipSecondary.published() &&
+          whipSecondary.canReplaceVideoTrack(primary)
+        )
+          await whipSecondary.replaceVideoTrack(primary);
+        else await publishSecondaryCamera();
+      } catch (e) {
+        console.warn("[whip] 双摄互换失败，回退重发布", e);
+        await publishCamera().catch(() => undefined);
+        await publishSecondaryCamera().catch(() => undefined);
+      }
+      return;
+    }
+    const next = cameraFacing.value === "user" ? "environment" : "user";
     const track = await acquireFacingCamera(next, media.effectivePrefs());
     if (!track) {
       ElMessage.warning("没有切到另一颗摄像头");
@@ -2132,12 +2196,36 @@ const memberDownKbps = computed<Record<string, number>>(() => {
   return m;
 });
 
-// 每人取一路可显示的视频流：正在共享的屏幕优先（原型里共享者那一格就是共享画面）。
+function isSecondaryCameraStream(s: StreamVo): boolean {
+  if (s.kind !== "camera") return false;
+  if (s.lane === "secondary") return true;
+  return (s.mediaLabel || "").includes("后摄");
+}
+
+// 每人主格取一路：屏幕优先，其次非副路 camera；副路单独成格。
 function streamOfMember(id: string): StreamVo | null {
   return (
     remoteStreams.value.find((s) => s.ownerId === id && s.kind === "screen") ||
+    remoteStreams.value.find(
+      (s) =>
+        s.ownerId === id && s.kind === "camera" && !isSecondaryCameraStream(s),
+    ) ||
+    remoteStreams.value.find(
+      (s) => s.ownerId === id && s.kind === "camera",
+    ) ||
     remoteStreams.value.find((s) => s.ownerId === id) ||
     null
+  );
+}
+
+function secondaryCameraStreamOf(id: string): StreamVo | null {
+  return (
+    remoteStreams.value.find(
+      (s) =>
+        s.ownerId === id &&
+        s.active &&
+        isSecondaryCameraStream(s),
+    ) || null
   );
 }
 
@@ -2198,8 +2286,8 @@ function selfSpec(): { w: number; h: number; fps: number } {
   };
 }
 
-const joinedRows = computed<MemberRow[]>(() =>
-  participants.value.map((p) => {
+const joinedRows = computed<MemberRow[]>(() => {
+  const rows: MemberRow[] = participants.value.map((p) => {
     const isSelf = p.id === myId.value;
     const stream = isSelf ? null : streamOfMember(p.id);
     const st = stream ? streamStats.value[stream.id] : null;
@@ -2257,8 +2345,71 @@ const joinedRows = computed<MemberRow[]>(() =>
           : null,
       codec: stream?.videoCodec ? String(stream.videoCodec).toUpperCase() : "",
     };
-  }),
-);
+  });
+
+  for (const p of participants.value) {
+    if (p.id === myId.value) continue;
+    const sec = secondaryCameraStreamOf(p.id);
+    if (!sec) continue;
+    const st = streamStats.value[sec.id];
+    const spec = streamSpec(sec.id, { height: sec.height, fps: sec.fps });
+    rows.push({
+      key: `${p.id}:rear`,
+      name: `${p.name}·后摄`,
+      avatar: p.avatar || "",
+      isSelf: false,
+      isHost: false,
+      nodeType: p.nodeType,
+      joined: true,
+      micOn: false,
+      cameraOn: true,
+      speaking: false,
+      handRaised: false,
+      streamId: sec.id,
+      thumb: "avatar",
+      hint: "",
+      error: streamError.value[sec.id] || "",
+      upKbps: null,
+      downKbps: memberDownKbps.value[p.id] ?? null,
+      resolution: formatResolutionSpec(spec.h, spec.fps),
+      sharing: false,
+      delayMs: st?.delayMs || null,
+      codec: sec.videoCodec ? String(sec.videoCodec).toUpperCase() : "",
+      secondaryCamera: true,
+    });
+  }
+
+  if (dualCameraOn.value && secondaryStream.value && myId.value) {
+    const track = secondaryStream.value.getVideoTracks()[0];
+    const s = track?.getSettings();
+    rows.push({
+      key: `${myId.value}:rear`,
+      name: `${myName.value || "我"}·后摄`,
+      avatar: "",
+      isSelf: true,
+      isHost: false,
+      nodeType: "",
+      joined: true,
+      micOn: false,
+      cameraOn: true,
+      speaking: false,
+      handRaised: false,
+      streamId: "",
+      thumb: "avatar",
+      hint: "",
+      error: "",
+      upKbps: null,
+      downKbps: null,
+      resolution: formatResolutionSpec(s?.height, s?.frameRate),
+      sharing: false,
+      delayMs: null,
+      codec: "",
+      secondaryCamera: true,
+    });
+  }
+
+  return rows;
+});
 
 // 等候入场 = 受邀但未出现在在线成员里。后端已用三方账号/姓名比对好，前端不再猜。
 const waitingRows = computed<MemberRow[]>(() =>
@@ -2334,16 +2485,21 @@ const panelRows = computed<MemberRow[]>(() => {
   if (layout.value === "right" && railOpen.value) {
     for (const r of rows) {
       if (r.isSelf) {
+        if (r.secondaryCamera && secondaryStream.value) {
+          r.thumb = "stream";
+          r.thumbStream = secondaryStream.value;
+          continue;
+        }
         if (selfStream.value && cameraOn.value) r.thumb = "self";
         continue;
       }
       if (mainRow.value && r.key === mainRow.value.key) continue;
       // 面板里那块画布只有"直连那条腿"才会往上面画：局域网那条腿的画面在接收流上，
       // 订上了就绑 <video>、还没订上就退回头像，两种情况都不留一块没人画的画布。
-      if (
-        r.streamId &&
-        isWhepVideoChannel(streamOfMember(r.key)?.videoChannel)
-      ) {
+      const channelStream = r.secondaryCamera
+        ? streams.value.find((s) => s.id === r.streamId)
+        : streamOfMember(r.key.split(":")[0] || r.key);
+      if (r.streamId && isWhepVideoChannel(channelStream?.videoChannel)) {
         const received = lanWhepVideo.value[r.streamId];
         if (received) {
           r.thumb = "stream";
@@ -2412,9 +2568,11 @@ function isMainTile(r: MemberRow): boolean {
 // 第4项：该位有可播画面（远端流瓦片、或本端预览）就不出头像；没有视频才居中显示头像。
 function showAvatar(r: MemberRow): boolean {
   if (r.streamId) return false;
+  if (r.isSelf && r.secondaryCamera && secondaryStream.value) return false;
   // 本端正在共享：主画面已经是屏幕轨，别再盖头像。
-  if (r.isSelf && sharing.value && shareStream.value) return false;
-  if (r.isSelf) return !selfVideoLive.value;
+  if (r.isSelf && sharing.value && shareStream.value && !r.secondaryCamera)
+    return false;
+  if (r.isSelf && !r.secondaryCamera) return !selfVideoLive.value;
   return true;
 }
 
@@ -3074,6 +3232,17 @@ async function publishSelfLanes() {
           if (msg) ElMessage.error(msg);
         }),
     );
+    if (dualCameraOn.value && secondaryStream.value) {
+      tasks.push(
+        publishSecondaryCamera()
+          .then(() => undefined)
+          .catch((e) => {
+            console.error("[whip] 副路摄像头发布失败:", e);
+            const msg = describePublishError(e, "后摄没能推出去，请重试");
+            if (msg) ElMessage.error(msg);
+          }),
+      );
+    }
   }
   if (micOn.value) {
     tasks.push(
@@ -3096,8 +3265,10 @@ async function publishCamera(): Promise<boolean> {
     ?.getVideoTracks()
     .find((t) => t.readyState === "live");
   if (!vt) return false;
+  const facingLabel = cameraFacing.value === "environment" ? "后摄" : "前摄";
   await whip.publish(new MediaStream([vt]), {
     mediaKind: "camera",
+    lane: "primary",
     targetBitrateKbps: media.prefs.value?.videoTargetBitrateKbps,
     delivery: deliveryFor("camera"),
     preferredFps: media.prefs.value?.videoMaxFps,
@@ -3106,7 +3277,7 @@ async function publishCamera(): Promise<boolean> {
     onVideoSample: (sample) => {
       cameraSample.value = sample;
     },
-    mediaLabel: (vt.label || "本页摄像头").slice(0, 128),
+    mediaLabel: facingLabel,
     onState: (s) => (publishState.value = s),
     onRate: (kbps, _targetKbps, fps) => {
       cameraUpKbps.value = kbps;
@@ -3118,6 +3289,89 @@ async function publishCamera(): Promise<boolean> {
   const pubId = whip.publicationIdOf();
   if (pubId) faceRoi.bind(meetingId, pubId);
   return true;
+}
+
+async function publishSecondaryCamera(): Promise<boolean> {
+  const vt = secondaryStream.value
+    ?.getVideoTracks()
+    .find((t) => t.readyState === "live");
+  if (!vt) return false;
+  await whipSecondary.publish(new MediaStream([vt]), {
+    mediaKind: "camera",
+    lane: "secondary",
+    targetBitrateKbps: media.prefs.value?.videoTargetBitrateKbps,
+    delivery: deliveryFor("camera"),
+    preferredFps: media.prefs.value?.videoMaxFps,
+    mediaLabel: "后摄",
+  });
+  return true;
+}
+
+async function stopDualCamera() {
+  dualCameraOn.value = false;
+  await whipSecondary.unpublish().catch(() => undefined);
+  secondaryStream.value?.getTracks().forEach((t) => {
+    try {
+      t.stop();
+    } catch {
+      /* ignore */
+    }
+  });
+  secondaryStream.value = null;
+}
+
+async function toggleDualCamera() {
+  if (!handheld || !cameraOn.value || isVoiceMode.value || dualBusy.value) return;
+  if (dualCameraOn.value) {
+    dualBusy.value = true;
+    try {
+      await stopDualCamera();
+      ElMessage.success("已关闭双摄");
+    } finally {
+      dualBusy.value = false;
+    }
+    return;
+  }
+  dualBusy.value = true;
+  try {
+    const dual = await acquireDualCameras(media.effectivePrefs());
+    if (!dual) {
+      ElMessage.warning("此设备不能同时打开前后摄像头");
+      return;
+    }
+    const stream = selfStream.value;
+    if (stream) {
+      stream.getVideoTracks().forEach((t) => {
+        stream.removeTrack(t);
+        t.stop();
+      });
+      stream.addTrack(dual.front);
+    } else {
+      selfStream.value = new MediaStream([dual.front]);
+    }
+    secondaryStream.value = new MediaStream([dual.rear]);
+    cameraFacing.value = "user";
+    dualCameraOn.value = true;
+    bindSelfVideoLiveEvents(selfStream.value!);
+    if (selfStream.value) faceRoi.attachStream(selfStream.value);
+    refreshSelfVideoLive();
+    if (selfRef.value) attachSelf(selfRef.value);
+    if (canPublish.value) {
+      const okPrimary = await publishCamera();
+      const okSecondary = await publishSecondaryCamera();
+      if (!okPrimary || !okSecondary) {
+        await stopDualCamera();
+        ElMessage.warning("双摄发布没有成功，已退回单路");
+        await publishCamera().catch(() => undefined);
+      }
+    }
+  } catch (e) {
+    console.warn("[dual-cam]", e);
+    await stopDualCamera();
+    ElMessage.warning("此设备不能同时打开前后摄像头");
+  } finally {
+    dualBusy.value = false;
+  }
 }
 
 /** 保证 selfStream 上有一条 live 音轨；入会时没采到麦、或轨已 ended 时现场补采。 */
@@ -3382,6 +3636,7 @@ async function toggleCamera() {
       }
     } else {
       faceRoi.unbind();
+      await stopDualCamera();
       await whip.unpublish();
     }
   } catch (e) {
@@ -3848,7 +4103,10 @@ function resolveLaunchKind(): string {
 const isVoiceMode = computed(() => resolveLaunchKind() === "voice");
 const isShareMode = computed(() => resolveLaunchKind() === "share");
 watch(isVoiceMode, (on) => {
-  if (on) annotating.value = false;
+  if (on) {
+    annotating.value = false;
+    if (dualCameraOn.value) void stopDualCamera();
+  }
 });
 
 const voiceRemotePeers = computed(() =>
@@ -4484,6 +4742,16 @@ function stopTicker() {
   void whip.unpublish();
   void whipAudio.unpublish();
   void whipScreen.unpublish();
+  void whipSecondary.unpublish();
+  dualCameraOn.value = false;
+  secondaryStream.value?.getTracks().forEach((t) => {
+    try {
+      t.stop();
+    } catch {
+      /* ignore */
+    }
+  });
+  secondaryStream.value = null;
   faceRoi.stop();
   // 必须走 stopPreview：虚化的帧循环与 segmenter 只在它里面 dispose。
   // 直接停轨道会让处理会话活到页面卸载。
@@ -7627,7 +7895,8 @@ onBeforeUnmount(() => {
   height: 100dvh;
   max-height: 100dvh;
   overflow: hidden;
-  padding-bottom: var(--safe-bottom);
+  /* 底栏自己吃 safe-bottom，根节点再垫一层会把控制条压矮，按钮看起来像被切成半截 */
+  padding-bottom: 0;
   touch-action: manipulation;
 }
 .im-sheet-mask {
@@ -7676,18 +7945,25 @@ onBeforeUnmount(() => {
   display: none !important;
 }
 .im-root.is-phone .im-controls {
-  min-height: 72px;
-  padding: 8px 10px calc(8px + var(--safe-bottom));
-  gap: 8px;
+  min-height: 56px;
+  padding: 6px 8px calc(6px + var(--safe-bottom));
+  gap: 6px;
   justify-content: space-between;
 }
 .im-root.is-phone .im-ctl-center {
   flex-wrap: nowrap;
   justify-content: flex-start;
-  gap: 8px;
+  gap: 4px;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
+  /* 滚动末尾留一点空，避免末颗按钮贴着「离开」被裁成半个 */
+  padding-right: 6px;
+  scroll-padding-inline: 8px;
+}
+.im-root.is-phone .im-ctl-right {
+  gap: 4px;
+  padding-left: 2px;
 }
 .im-root.is-phone .voice-console {
   padding: 12px;
@@ -7700,31 +7976,33 @@ onBeforeUnmount(() => {
   display: none;
 }
 .im-root.is-phone .im-btn {
-  min-width: 56px;
-  height: 56px;
-  padding: 0 8px;
-  font-size: 11px;
-  gap: 4px;
-  border-radius: 14px;
+  min-width: 44px;
+  height: 48px;
+  padding: 0 4px;
+  font-size: 10px;
+  gap: 2px;
+  border-radius: 12px;
   flex-shrink: 0;
 }
 .im-root.is-phone .im-btn > i {
-  font-size: 20px;
+  font-size: 17px;
 }
-.im-root.is-phone .im-btn-leave {
+.im-root.is-phone .im-btn-leave,
+.im-root.is-phone .im-btn-end {
   background: var(--danger);
   border-color: transparent;
   color: #fff;
-  min-width: 64px;
+  min-width: 48px;
 }
-.im-root.is-phone .im-btn-leave:hover {
+.im-root.is-phone .im-btn-leave:hover,
+.im-root.is-phone .im-btn-end:hover {
   background: #dc2626;
   color: #fff;
 }
 .im-root.is-phone .share-float {
   left: 12px;
   right: 12px;
-  bottom: calc(88px + var(--safe-bottom));
+  bottom: calc(64px + var(--safe-bottom));
   width: auto;
   max-width: none;
 }

@@ -4042,6 +4042,13 @@ export interface components {
              * @enum {string}
              */
             videoChannel?: "direct" | "lanWhep" | "cloudWhep";
+            /** @description 发布标签，如「前摄」「后摄」 */
+            mediaLabel?: string;
+            /**
+             * @description 本域发布车道；同人双路 camera 时 secondary 为后摄副路
+             * @enum {string}
+             */
+            lane?: "primary" | "secondary";
             active: boolean;
             /** @description video 只在 videoChannel=direct 时给；lanWhep 那一路的视频不经这条 GET 代理 */
             endpoints: components["schemas"]["StreamEndpointsVo"];

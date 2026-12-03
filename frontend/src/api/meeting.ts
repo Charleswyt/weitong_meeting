@@ -210,6 +210,8 @@ export interface PublicationCreateBody {
   encodingStrategy?: components['schemas']['VideoDelivery']['encodingStrategy']
   transportMode?: components['schemas']['VideoDelivery']['transportMode']
   mediaLabel: string
+  /** camera 可 primary/secondary；空按 primary。screen/audio 忽略。 */
+  lane?: 'primary' | 'secondary'
 }
 
 // 发布/停止走我方后端；三方 whipUrl 与参会令牌都留在服务端，前端只拿 publicationId 和代理路径。

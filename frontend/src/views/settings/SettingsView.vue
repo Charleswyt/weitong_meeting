@@ -507,7 +507,7 @@
           <div class="setting-row">
             <div class="setting-left">
               <span class="setting-label">本地录制保存位置</span>
-              <span class="setting-desc">{{ saveDirDesc }}</span>
+              <span class="setting-desc is-value">{{ saveDirDesc }}</span>
             </div>
             <div class="setting-right location-row">
               <span class="location-path" :class="{ unset: !pickedDirName }">{{
@@ -642,7 +642,7 @@
           <div class="setting-row">
             <div class="setting-left">
               <span class="setting-label">登录账号</span>
-              <span class="setting-desc">{{
+              <span class="setting-desc is-value">{{
                 userStore.userInfo?.username || "–"
               }}</span>
             </div>
@@ -744,7 +744,7 @@
           <div class="setting-row">
             <div class="setting-left">
               <span class="setting-label">版本信息</span>
-              <span class="setting-desc">{{ versionDesc }}</span>
+              <span class="setting-desc is-value">{{ versionDesc }}</span>
             </div>
             <div class="setting-right">
               <button class="btn-ghost" @click="versionDialogVisible = true">
@@ -2689,8 +2689,68 @@ onBeforeUnmount(() => {
 
   .setting-row {
     flex-wrap: wrap;
-    align-items: flex-start;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 12px 0;
+  }
+
+  /* 手机只保留标签与控件；解释性小字藏起来，状态类文案（is-value）仍显示 */
+  .setting-desc:not(.is-value) {
+    display: none;
+  }
+  .setting-desc.is-value {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .setting-left {
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .setting-right {
+    max-width: 100%;
+  }
+  .vp-tip,
+  .vp-notice {
+    font-size: 11px;
+  }
+
+  /* 本地录制路径 / 上次登录：改上下排布，避免路径与按钮挤成一团 */
+  .setting-row:has(.location-row),
+  .setting-row:has(.login-audit-right),
+  .setting-row:has(.avatar-right) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .location-row {
+    width: 100%;
+    max-width: none;
+    flex-wrap: wrap;
+    justify-content: flex-start;
     gap: 8px;
+  }
+  .location-path {
+    flex: 1 1 100%;
+    text-align: left;
+    word-break: break-all;
+  }
+  .location-row .btn-ghost {
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+  .login-audit-right {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .audit-chip {
+    max-width: 100%;
+  }
+  .audit-chip.is-loc {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.4;
   }
 }
 .audio-test-right {

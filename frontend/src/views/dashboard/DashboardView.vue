@@ -1786,8 +1786,20 @@ onBeforeUnmount(() => {
     min-width: 0;
     order: 3;
     flex: 1 1 100%;
-    height: 42px;
+    height: 40px;
     border-radius: 999px;
+    padding: 0 4px 0 12px;
+    box-sizing: border-box;
+  }
+
+  .sec-join-btn {
+    flex-shrink: 0;
+    height: 30px;
+    min-width: 52px;
+    padding: 0 12px;
+    font-size: 13px;
+    line-height: 1;
+    white-space: nowrap;
   }
 
   .home-schedule {

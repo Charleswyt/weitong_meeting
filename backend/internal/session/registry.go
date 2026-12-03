@@ -203,6 +203,8 @@ type WhipTarget struct {
 	// AuthBearer 公网会议族 WHIP/WHEP 需要参会令牌；Ocean 预授权 URL 留空。
 	AuthBearer       string
 	CloudCompression bool
+	// Lane 本域发布车道：camera 可 primary/secondary；空视为 primary。三方不存此字段。
+	Lane string
 }
 
 func (room *MeetingRoom) BindWhip(publicationId string, t WhipTarget) {
@@ -243,6 +245,16 @@ func (room *MeetingRoom) UnbindWhip(publicationId string) {
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	delete(room.whip, publicationId)
+}
+
+// WhipLane 读本域记住的发布车道；没有绑定时返回空串（调用方按 primary 处理）。
+func (room *MeetingRoom) WhipLane(publicationId string) string {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	if t, ok := room.whip[publicationId]; ok {
+		return t.Lane
+	}
+	return ""
 }
 
 // AllowRoiHint 按用户做节流；返回 false 表示这一次应直接丢弃。

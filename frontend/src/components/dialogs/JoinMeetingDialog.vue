@@ -195,7 +195,10 @@ async function submit() {
 
 <style scoped>
 .jm-modal-box {
-  width: min(440px, 94vw);
+  width: min(440px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  margin: 0 16px;
+  box-sizing: border-box;
 }
 .jm-modal-body {
   display: flex;
@@ -219,5 +222,27 @@ async function submit() {
 .jm-options .jm-checkbox-row {
   margin-bottom: 0;
   cursor: pointer;
+}
+
+@media (max-width: 767px) {
+  .jm-modal-box {
+    width: calc(100vw - 32px);
+    max-width: calc(100vw - 32px);
+    margin: 0;
+  }
+  .jm-options {
+    padding: 10px 12px;
+    gap: 6px;
+  }
+  :deep(.modal-footer) {
+    gap: 8px !important;
+  }
+  :deep(.btn-confirm),
+  :deep(.btn-cancel) {
+    height: 34px !important;
+    padding: 0 12px !important;
+    font-size: 13px !important;
+    white-space: nowrap !important;
+  }
 }
 </style>

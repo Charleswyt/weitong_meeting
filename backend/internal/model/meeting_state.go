@@ -82,8 +82,12 @@ type StreamVo struct {
 	// 空 = 上游有视频端点但本实例一条腿都接不通（例如云端实例收到只给了船端局域网通道的发布）。
 	// 直连是 GET 拉流（endpoints.video），lanWhep 是船端局域网 WHEP（streams/:id/whep）。
 	VideoChannel string            `json:"videoChannel,omitempty"`
-	Active       bool              `json:"active"`
-	Endpoints    StreamEndpointsVo `json:"endpoints"`
+	// MediaLabel 发布时的标签（如「前摄」「后摄」），可空。
+	MediaLabel string `json:"mediaLabel,omitempty"`
+	// Lane 本域发布车道 primary|secondary；缺省视为 primary。用于同人双路 camera。
+	Lane     string            `json:"lane,omitempty"`
+	Active   bool              `json:"active"`
+	Endpoints StreamEndpointsVo `json:"endpoints"`
 }
 
 type MeetingStateVo struct {

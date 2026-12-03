@@ -266,6 +266,8 @@ type PublicationCreateReq struct {
 	EncodingStrategy  string `json:"encodingStrategy" v:"in:,source_frames,bandwidth_first,optimized,dynamic_gop"`
 	TransportMode     string `json:"transportMode" v:"in:,original,cloud"`
 	MediaLabel        string `json:"mediaLabel"`
+	// Lane 区分同人多路同类发布：camera 可 primary+secondary；空按 primary。screen/audio 忽略，恒 primary。
+	Lane string `json:"lane" v:"in:,primary,secondary"`
 }
 
 type PublicationSettingsReq struct {

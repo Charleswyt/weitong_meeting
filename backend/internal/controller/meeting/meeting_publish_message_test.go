@@ -49,6 +49,38 @@ func TestScheduledNeverSaysEnded(t *testing.T) {
 
 func containsEnded(s string) bool { return strings.Contains(s, "已结束") }
 
+func TestNormalizePublicationLane(t *testing.T) {
+	cases := []struct {
+		kind, lane, want string
+	}{
+		{"camera", "", "primary"},
+		{"camera", "primary", "primary"},
+		{"camera", "secondary", "secondary"},
+		{"camera", "SECONDARY", "secondary"},
+		{"camera", "other", "primary"},
+		{"screen", "secondary", "primary"},
+		{"audio", "secondary", "primary"},
+	}
+	for _, c := range cases {
+		if got := normalizePublicationLane(c.kind, c.lane); got != c.want {
+			t.Fatalf("kind=%s lane=%q => %q, want %q", c.kind, c.lane, got, c.want)
+		}
+	}
+}
+
+func TestSamePublicationLaneKeepsDualCamera(t *testing.T) {
+	// 新建 secondary 时不得清掉 primary；新建 primary 不得清掉 secondary。
+	if samePublicationLane("primary", "secondary") {
+		t.Fatal("primary 与 secondary 不应被视为同车道")
+	}
+	if !samePublicationLane("primary", "") {
+		t.Fatal("空车道应等同 primary")
+	}
+	if !samePublicationLane("secondary", "secondary") {
+		t.Fatal("同车道应匹配")
+	}
+}
+
 // 第 40 项：离会收尾撞上"这个端早就不在会中了"必须是幂等成功，不能报系统异常。
 func TestIsAlreadyGoneUpstream(t *testing.T) {
 	cases := []struct {
