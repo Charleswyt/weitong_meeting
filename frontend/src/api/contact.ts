@@ -2,7 +2,12 @@ import { del, get, post, put } from '@/utils/request'
 
 import type { components } from '@/types/api.gen'
 
-export type ContactVo = components['schemas']['ContactVo']
+export type ContactVo = components['schemas']['ContactVo'] & {
+  /** 共同参加过的会议次数。当前会议服务尚未返回时缺省。 */
+  meetingCount?: number
+  /** 最近一次共同参会时刻。没有记录时为 ""。 */
+  lastMeetingAt?: string
+}
 export type ContactInviteResult = components['schemas']['ContactInviteResult']
 
 export function listContacts() {

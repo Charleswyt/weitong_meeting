@@ -48,6 +48,10 @@ func TestAcceptsQueryToken_ReadOnlyAssetShapes(t *testing.T) {
 		{"GET", "/api/v1/recordings/list", false},
 		{"GET", "/api/v1/recordings/97/playback", false},
 		{"DELETE", "/api/v1/recordings/5", false},
+		{"GET", "/api/v1/chat/images/3", true},
+		{"GET", "/api/v1/chat/files/3", true},
+		{"POST", "/api/v1/chat/files", false},
+		{"GET", "/api/v1/chat/files/3/extra", false},
 		{"GET", "/api/v1/chat/messages", false},
 		{"GET", "/api/v1/settings/", false},
 	}

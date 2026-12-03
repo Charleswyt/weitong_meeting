@@ -24,7 +24,7 @@ type Controller struct{}
 
 func New() *Controller { return &Controller{} }
 
-// Down 回不可压缩的随机载荷，供前端按真实收包计时算下行。
+// Down 回不可压缩的随机载荷，供前端按真实收包计时算接收。
 // 必须关 gzip：全零载荷会被中间层压成几 KB，浏览器解压后再数字节就会假成上千 Mbps。
 func (c *Controller) Down(r *ghttp.Request) {
 	kb, err := strconv.Atoi(r.GetQuery("kb", strconv.Itoa(defaultKiB)).String())

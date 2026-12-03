@@ -255,6 +255,8 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
 
 通讯录使用业务登录的 Bearer 令牌。查询列表、搜索账号、添加、修改备注、移除、邀请入会的路径与字段见 OpenAPI 的 `/contacts/`、`/contacts/search`、`/contacts/{userId}/remark`、`/contacts/{userId}` 和 `/contacts/invite`。邮箱和手机号在列表及搜索结果中均脱敏。
 
+好友列表里的 `meetingCount` 与 `lastMeetingAt` 来自 `meeting_attendance`：只要两个人参加过同一场会就计数，不要求当时已是好友。分组保存在浏览器本地，不经过这个接口。
+
 > 端点清单（线格式明细见 `api.openapi.yaml`，本节只列路径与业务语义）：
 - `GET /users`
 
@@ -310,7 +312,7 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
   publicationId: string              // 归哪一路发布。逐路各一条：摄像头与屏幕共享是两个独立发布，都要报
   sourceVideoBitrateKbps: number     // 发布端自己 getStats 实测的编码码率（SI kbit/s）
   sourceFps: number                  // outbound-rtp 的 framesPerSecond；量不到给 0
-  associatedAudioBitrateKbps: number // 该人独立音频路的实测上行；没有给 0
+  associatedAudioBitrateKbps: number // 该人独立音频路的实测发送；没有给 0
 }
 ```
 这一组字段名是**原样透传给三方的载荷**，必须照它的解析器（`backend/internal/service/thirdparty/types.go`
@@ -407,9 +409,9 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
     width: number; height: number; fps: number
     videoStats?: {              // 中卫通公网会议摄像头和屏幕各自独立。null 表示未取得样本。
       decodedFrameKbps: number|null   // 发布端解码后的可见画面数据率
-      publishKbps: number|null        // 单路浏览器视频 RTP 上行
+      publishKbps: number|null        // 单路浏览器视频 RTP 发送
       viewerCount: number             // 单路实际 WebRTC 观看连接
-      publicEgressKbps: number|null   // 单路面向观看端的总下行
+      publicEgressKbps: number|null   // 单路面向观看端的总接收
       captureFps: number|null   // 浏览器采集源
       publishFps: number|null   // 浏览器发送编码帧
       cloudInputFps: number|null
@@ -466,7 +468,7 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
 
 #### 中卫通公网会议的视频传输
 
-账号视频偏好 `videoTargetBitrateKbps` 通过 `GET/PUT /api/v1/settings/` 读写。默认返回 0，浏览器按上行网络自适应编码。选定数值时，每路摄像头或共享屏幕分别使用指定的 kbps 编码上限。
+账号视频偏好 `videoTargetBitrateKbps` 通过 `GET/PUT /api/v1/settings/` 读写。默认返回 0，浏览器按发送网络自适应编码。选定数值时，每路摄像头或共享屏幕分别使用指定的 kbps 编码上限。
 
 同一账号可为摄像头和共享屏幕分别设置原始转发或阿里云 H.264 压缩。三种云端策略为 `source_frames`、`bandwidth_first` 和 `optimized`。Web 通过创建发布和发布设置 PUT 传递选择，接收端依据 `streams[].revision` 重连媒体。码率单位为 kbps。端点、字段和可直接发出的请求见 [网页 OpenAPI](./api.openapi.yaml) 和 [Apipost 第 06 组](./中卫通公网会议_Apipost接口集合.json)。
 
@@ -486,7 +488,7 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
 | 相对帧延迟 | **以本次播放收到的第一个有效帧为基准的漂移量** = `(本地单调钟差) − (源时间差)`，带符号 | 基准还没立 ⇒ `统计中`；本端那一格 ⇒ `—`（发送侧没有"本地播放时刻"可比） |
 | 播放音画差 | 这一路画面的播放时刻 − 同一个人独立音频路的播放时刻，两个都取自本端。**两个口径分开取、必须同口径才相减**：优先两轨都有 `estimatedPlayoutTimestamp`（真在出声），否则两轨都有同步源的轨道交付时刻（前缀 `≈`）；一方一个口径就直接不报 —— 差值里混着两个口径各自的偏差，看着是个合理毫秒数其实什么都不是。两条轨的样本还都要新鲜（≤2.5 s），一条死了半分钟也不许拿旧值相减。**画面与声音两条腿都必须是浏览器 PC**：声音那条腿的 WHEP 取序见 §6.2 那行（先 `audioWhepUrl`，边端再退船内 `_audio` 车道）；退到直连流就没有 PC，这一格结构上出不来 | 直连腿根本没有 PC ⇒ `—`（结构性量不到，不是"还没到"）；画面或声音任一条腿落在直连流上 ⇒ `—`；这一路没有独立音频路 ⇒ `—`（**判据在全部流里找纯音频发布**，不能拿只装视频瓦片的列表去找，见 ADR-0087）；同口径的样本没齐或已过期 ⇒ `统计中` |
 
-〔界面分工〕这些量只出现在两处，各管一边，别混：**播放窗口上的悬浮栏**说的是**那一格**（自己那一格或某位远端）那一路的数；**传输状态抽屉**说的是**本端发送侧**——我发了什么、发得怎么样（摄像头上行/目标码率/实际帧率/发布规格/麦克风上行/推流状态）。本端编码器的「目标码率」只进抽屉，不摆在别人的瓦片上：目标码率是**编码器目标**，上行是**网线上真实字节**（含传输开销与重传），两者不是同一个量，摆在一格会让人拿本端目标去对别人的流。
+〔界面分工〕这些量只出现在两处，各管一边，别混：**播放窗口上的悬浮栏**说的是**那一格**（自己那一格或某位远端）那一路的数；**传输状态抽屉**说的是**本端发送侧**——我发了什么、发得怎么样（摄像头发送/目标码率/实际帧率/发布规格/麦克风发送/推流状态）。本端编码器的「目标码率」只进抽屉，不摆在别人的瓦片上：目标码率是**编码器目标**，发送是**网线上真实字节**（含传输开销与重传），两者不是同一个量，摆在一格会让人拿本端目标去对别人的流。
 
 五条不许改回去的口径：
 
@@ -506,8 +508,8 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
    （引用一律用符号名 + 副本哈希前 16 位，行号随三方改版漂移）：看板 `app.js` 的 `formatKbpsAsMbps` = `/1000`、
    `formatTrafficMegabytes` = `/1000000`、会议页 `tp-meeting.js`（哈希 `9f519d23a7358482`）的 `samplePeerRates`
    采样公式 `kbps = Δbytes*8/Δms`（即 SI kbit/s）、`formatTransportRate` = `/1000`。
-   此前下行侧（`InMeetingView` 的 `focusKbps`、`whepPlayer` 的 onRate、`MemberPanel` 的 `mbpsText`）用 `/1024`、
-   上行侧 `useWhipPublish` 用 `/1000`，而**压缩比正是拿这两个数相除** ⇒ 系统性偏大 2.4%；
+   此前接收侧（`InMeetingView` 的 `focusKbps`、`whepPlayer` 的 onRate、`MemberPanel` 的 `mbpsText`）用 `/1024`、
+   发送侧 `useWhipPublish` 用 `/1000`，而**压缩比正是拿这两个数相除** ⇒ 系统性偏大 2.4%；
    显示层再 `/1024` 一次，1000 kbps 就成了 `0.98 Mbps`、74 kbps 成了 `0.07 Mbps`（2026-11-04 实测确有这么低的轨）。
    显示单位**按量级切换**（三方 `formatTransportRate`：`>=1000` 出 Mbps，否则 kbps）；
    宫格与成员面板那种紧凑写法（`↑1.25Mbps`，原型 `15/16_meeting_top*.png`）走 `rateTextCompact`，
@@ -545,7 +547,7 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
 （`tp-meeting.js`，云、边两侧同一份字节，哈希 `9f519d23a7358482`）。三方的**云端会议页**是另一套实现
 （`ocean-vue`，`tp-ocean-workspace-core.cloud.js`，哈希 `28488e9dc2718e20`）：云端 `/meeting` 已退役只做跳转，
 `ocean-meeting.html` 只显示一块**聚合**带宽（`session.cloudVideoBitrateKbps` 求和 → Mbps + `ingestTotalBytes`
-→ 累计上行 MB），**没有**这三项；而船端那份同源代码在 `zwt-meeting-mode=ship-local` 时连那块聚合面板都跳过。
+→ 累计发送 MB），**没有**这三项；而船端那份同源代码在 `zwt-meeting-mode=ship-local` 时连那块聚合面板都跳过。
 所以：我方在云端页面显示这三项属**我方自研**，不许写成"照三方云端"；分母口径的基准是船端的 legacy 页。
 探测记录与可复跑探针见 `../evidence/2026-11-05-三方云边客户端探测.md` 与 `../scratch/probe-vendor-clients.mjs`。
 
@@ -628,7 +630,7 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
 后端按 `(user, meeting)` 映射到的上游参会令牌注入上游请求；上游不可达时以 HTTP 错误结束，
 前端显示"无法接收该流 + 重试"。
 〔变更〕**取流即表达关注**：本端点在解析地址前先向上游上报"这一端要收这路发布"（实测没人关注的流会被
-饿着——下行 ~70kbps、首字节 700ms+；关注后 ~176kbps、1ms）。前端那次 fire-and-forget 的关注上报与本请求
+饿着——接收 ~70kbps、首字节 700ms+；关注后 ~176kbps、1ms）。前端那次 fire-and-forget 的关注上报与本请求
 是并发的，所以不能等它落地；关注上报失败只记日志，不阻断取流。
 〔变更〕**"还没准备好"与"坏了"要分开报**：这路发布在我方可见状态里找不到、没有可用直连地址、
 或上游回"流尚未就绪"（含 425 一类）时，统一回 `503 + 这路媒体还在准备中，请稍后重试`；
@@ -796,6 +798,7 @@ RecordedTrack {              // 一路 = 一个 (参会者 × 通路) 的一次�
 
 - `GET /messages?meetingId=&afterId=&limit=` → 线格式见 `api.openapi.yaml` `GET /chat/messages`
 - `POST /messages` `{meetingId, text, clientMessageId}` → 线格式见 `api.openapi.yaml` `POST /chat/messages`
+- `POST /files` multipart：`meetingId`、`file`、`kind=file|voice` → `{url}`。`GET /files/{id}` 返回字节，语音内联播放，其余作为下载。正文里的 `[WT_FILE]` / `[WT_VOICE]` 只携带这条短路径
 
 参会令牌由后端从 `(user, meeting)` 映射取；用户未入会 → `code:409, msg:"请先加入会议"`。
 **ChatMessageVo**：`{id, text, senderName, senderEndpointType: 'edge'|'cloud', sentAt}`（ISO-8601）。
@@ -907,9 +910,14 @@ RecordedTrack {              // 一路 = 一个 (参会者 × 通路) 的一次�
 | `time` | `{serverTime, clockDriftMs}` | 每秒 |
 | `chat` | `ChatMessageVo` | 新消息 |
 | `speaking` | `{participantId, speaking}` | 客户端上报转发（仅同会议其他连接） |
+| `hand` | `{participantId, raised}` | 举手或放下。广播给这场会的全部连接（含发送者）。离开时若还举着手，服务端补发 `raised:false` |
+| `hands` | `{ids: string[]}` | 新连接建立后只发给这一条连接，是当前仍举着手的 participantId |
+| `react` | `{participantId, emoji}` | 表情回应。emoji 只允许 👍👏😄❤️🎉👋。只转发给同会议其他连接 |
 
-客户端→服务端（仅这五类）：`media` `{cameraOn, micOn, sharing}`、`telemetry` `{items:[TelemetryItem]}`、
-`chat` `{text, clientMessageId}`、`speaking` `{participantId, speaking}`、`leave`。
+客户端→服务端：`media` `{cameraOn, micOn, sharing}`、`telemetry` `{items:[TelemetryItem]}`、
+`chat` `{text, clientMessageId}`、`speaking` `{participantId, speaking}`、`leave`、
+`hand` `{raised}`、`react` `{emoji}`。
+`hand` / `react` 的 participantId 由服务端按当前会话填写，客户端带的同名字段不采用。
 `TelemetryItem` 的形状与两条过滤规则见 6.3 的 `POST /:id/telemetry` —— **两条通道共用一个形状**。
 WS 这条是冗余、正确性以 REST 为准，理由与 `media` 同（WS 未连上时静默丢弃）。
 〔此前分叉〕本行原写"仅这四类"，而 `websocket/hub.go` 早就有第五个 `case "telemetry"` —— 契约漏登记，
@@ -932,7 +940,8 @@ WS 这条是冗余、正确性以 REST 为准，理由与 `media` 同（WS 未�
 - 预约弹窗的「受邀成员」选择区：本轮按需求冻结（不接入、不演示），入会准入不受邀请名单约束
 - 邀请通道之「微信」「企业微信」—— 本系统无任何第三方发送通道；弹窗内**只复制链接并如实标注暂未接入**，
   不得放一个假装能发送的按钮。「邮件」走 `mailto:`、「短信」走 `sms:`、「二维码」前端本地生成
-- 聊天输入区的 @提及 / 附件上传 / 语音条 —— 上游与本地均无对应能力，未接入前不显示入口
+- 聊天表情、`@名字`、`@所有人` 都写进普通文字消息。收到含自己名字或「所有人」的新消息时，本端弹一条提醒；没有单独的推送通道
+- 聊天图片走 `POST /api/v1/chat/images`。附件和语音走 `POST /api/v1/chat/files`（`kind=file|voice`），正文只带 `[WT_FILE]` / `[WT_VOICE]` 加短路径；读取是 `GET /api/v1/chat/files/{id}`，与图片一样可用登录票。可执行文件和网页不接收。单文件 8 MB，语音 2 MB、最长 60 秒
 - **背景虚化 / 虚拟背景 —— 〔2026-10-09 主动屏蔽〕**功能不完善（人像分割与降级未站住），暂时下线。
   开关只有 `frontend/src/utils/virtualBackground.ts` 的 `BG_BLUR_AVAILABLE` 一处，恢复改回 `true` 即可。
   **三处一起关，不许只藏控件**：预检页的「虚拟背景」整块、设置页的「背景虚化」行、以及采集链路里
@@ -945,7 +954,7 @@ WS 这条是冗余、正确性以 REST 为准，理由与 `media` 同（WS 未�
 
 ### 中卫通公网会议的视频统计
 
-decodedFrameKbps 按发布端解码后逐帧可见像素字节计算。publishKbps 取该路视频 RTP 已发送字节增量。cloudInputKbps 和 cloudOutputKbps 表示云端编码视频的输入和单份输出。四项单位均为十进制 kbps。viewerCount 只计 WebRTC 观看连接，publicEgressKbps 为发给这些观看端的合计速率。无人观看时两项均为 0。每路云端视频压缩比为 cloudInputKbps / cloudOutputKbps，按阿里云接收和单份编码输出的视频有效载荷计算。发布端和所有观看端读取同一个 compressionRatio。两项速率均为正时返回两位小数的倍率。原始转发显示直传，缺样显示「—」。本端带宽只显示浏览器实际媒体上行和下行。各采样窗口可能略有错位，缺失样本使用 null。 云端压缩在源就绪时启动，结束发布或恢复原始转发时停止。本端以 sendonly 发布，本机预览使用摄像头或屏幕轨道。
+decodedFrameKbps 按发布端解码后逐帧可见像素字节计算。publishKbps 取该路视频 RTP 已发送字节增量。cloudInputKbps 和 cloudOutputKbps 表示云端编码视频的输入和单份输出。四项单位均为十进制 kbps。viewerCount 只计 WebRTC 观看连接，publicEgressKbps 为发给这些观看端的合计速率。无人观看时两项均为 0。每路云端视频压缩比为 cloudInputKbps / cloudOutputKbps，按阿里云接收和单份编码输出的视频有效载荷计算。发布端和所有观看端读取同一个 compressionRatio。两项速率均为正时返回两位小数的倍率。原始转发显示直传，缺样显示「—」。本端带宽只显示浏览器实际媒体发送和接收。各采样窗口可能略有错位，缺失样本使用 null。 云端压缩在源就绪时启动，结束发布或恢复原始转发时停止。本端以 sendonly 发布，本机预览使用摄像头或屏幕轨道。
 
 观看端对 `/meetings/{id}/streams/{streamId}/whep` 提交 recvonly SDP，HTTP 200 返回 SDP answer。DELETE 同一路径只释放该浏览器的观看连接。订阅自己的流返回 HTTP 403，reason 为 `forbidden`。
 

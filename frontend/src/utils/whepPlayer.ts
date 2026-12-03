@@ -149,7 +149,7 @@ async function subscribeWhep(
   for (const r of pc.getReceivers()) if (r.track && r.track.kind === kind) attach(r.track)
   document.body.appendChild(el)
 
-  // 下行码率平台不提供端点，只能自己按 getStats 的字节增量算 —— 与直连播放器同一口径，
+  // 接收码率平台不提供端点，只能自己按 getStats 的字节增量算 —— 与直连播放器同一口径，
   // 否则走 WHEP 的那路在页面上永远是"–"，看不出这一路到底有没有进来。
   // 「播放到哪了」只能问**这一轨的接收方**。原先的实现退而取了整条 PC 的 stats 报告里
   // `media-source` 那条的 `timestamp` —— 那个字段是"这次 getStats 跑的时刻"，不是媒体量：

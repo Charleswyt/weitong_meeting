@@ -1585,7 +1585,7 @@ export interface paths {
         put?: never;
         /**
          * 上报每路发布视频的实测帧率和码率
-         * @description 网页按 publicationId 每两秒分别上报摄像头和共享屏幕的采样，REST 与 WS telemetry 使用相同的 items。 中卫通独立会议的 decodedFrameKbps 来自解码后可见帧的字节数，publishKbps 来自本路 outbound-rtp.bytesSent 增量。 服务端按发布身份校验。本端传输状态显示浏览器实测上行和下行。 云端压缩比独立取自同一路视频的 cloudInputKbps / cloudOutputKbps，并可在无人观看时持续计算。
+         * @description 网页按 publicationId 每两秒分别上报摄像头和共享屏幕的采样，REST 与 WS telemetry 使用相同的 items。 中卫通独立会议的 decodedFrameKbps 来自解码后可见帧的字节数，publishKbps 来自本路 outbound-rtp.bytesSent 增量。 服务端按发布身份校验。本端传输状态显示浏览器实测发送和接收。 云端压缩比独立取自同一路视频的 cloudInputKbps / cloudOutputKbps，并可在无人观看时持续计算。
          */
         post: operations["reportTelemetry"];
         delete?: never;
@@ -1834,7 +1834,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 下行带宽探测（定长零载荷，不是 JSON）
+         * 接收带宽探测（定长零载荷，不是 JSON）
          * @description 回 `application/octet-stream` + `Cache-Control: no-store`，字节数 = `kb*1024`（32KiB 一块）。 `kb` 非数字或 ≤0 → 1024；>8192 → 截到 8192。**正常路径不产 code/msg**， 所以前端只能判 `res.ok && bytes>0`，不许套信封解析。
          */
         get: operations["netProbeDown"];
@@ -1856,7 +1856,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 上行带宽探测（收到即丢，不落盘不回显）
+         * 发送带宽探测（收到即丢，不落盘不回显）
          * @description body 读到 16MiB 上限即止。成功回 `OkWithMessage` → `{code:200,msg:"探测完成"}`，**无 data 键**。 前端单项失败只让那一格空着（`catch {}`），后端错误到不了用户 —— 这是刻意的，探测不是功能。
          */
         post: operations["netProbeUp"];
@@ -3983,7 +3983,7 @@ export interface components {
             publishKbps: number | null;
             /** @description 该路云端输出上的 WebRTC 观看连接数 */
             viewerCount: number;
-            /** @description 该路实际公网媒体下行合计（kbps），无人接收时为零 */
+            /** @description 该路实际公网媒体接收合计（kbps），无人接收时为零 */
             publicEgressKbps: number | null;
             /** @description 浏览器采集源实测帧率（fps） */
             captureFps: number | null;
@@ -4014,7 +4014,7 @@ export interface components {
             height: number;
             /** @description 中卫通会议返回云端输出实测帧率的四舍五入整数，缺样为 0。完整精度与缺样状态见 videoStats。 */
             fps: number;
-            /** @description 中卫通独立会议的兼容字段取整后的云端视频输入。发布端上行和解码后数据率见 videoStats。缺样为 0。 */
+            /** @description 中卫通独立会议的兼容字段取整后的云端视频输入。发布端发送和解码后数据率见 videoStats。缺样为 0。 */
             sourceBitrateKbps: number;
             /** @description 兼容字段。中卫通公网会议返回取整后的该路云端输出码率，未取得时为 0。公网视频压缩比由服务端通过 compressionRatio 给出。 */
             ingressBitrateKbps: number;
@@ -4267,7 +4267,7 @@ export interface components {
             /** @description 采集约束的 ideal 上限，与下面录制帧率是两件事 */
             videoMaxFps: number;
             /**
-             * @description 摄像头和共享屏幕默认按上行网络自适应编码（0）。可选 20–1000 kbps 作为每路 WebRTC 视频编码上限。云端二次压缩目标单独设置。
+             * @description 摄像头和共享屏幕默认按发送网络自适应编码（0）。可选 20–1000 kbps 作为每路 WebRTC 视频编码上限。云端二次压缩目标单独设置。
              * @default 0
              */
             videoTargetBitrateKbps: number;
@@ -4328,17 +4328,17 @@ export interface components {
             tagType?: string;
             sort: number;
         };
-        /** @description 下行帧 `type: "participants"` 的 data。**WS 多这一层匿名包装对象**， REST 里这两个数组只作为 `MeetingStateVo` 的子键出现，从不单独返回。 元素形状与 REST **同一个 Go 结构、同一个构造器**（`model/meeting_state.go` + `service/meeting_state.go:25-133`），所以字段级零分叉 —— 分叉只在包装。 */
+        /** @description 接收帧 `type: "participants"` 的 data。**WS 多这一层匿名包装对象**， REST 里这两个数组只作为 `MeetingStateVo` 的子键出现，从不单独返回。 元素形状与 REST **同一个 Go 结构、同一个构造器**（`model/meeting_state.go` + `service/meeting_state.go:25-133`），所以字段级零分叉 —— 分叉只在包装。 */
         WsParticipantsData: {
             participants: components["schemas"]["ParticipantVo"][];
             invited: components["schemas"]["InvitedVo"][];
         };
-        /** @description 下行帧 `type: "meeting"` 的 data —— **就是 REST `GET /meetings/{id}/state` 那个 `MeetingStateVo`**， 同一构造器。〔但零值兜底不同〕`hub.go:272-279` 在撤房补发时只填 `meetingId` 与三个空数组， `status`/`startedAt`/`hostId` 等出空值 —— 契约标它们全 required， 所以**前端不许按"键在不在"判有没有数据，只能按值判**。 */
+        /** @description 接收帧 `type: "meeting"` 的 data —— **就是 REST `GET /meetings/{id}/state` 那个 `MeetingStateVo`**， 同一构造器。〔但零值兜底不同〕`hub.go:272-279` 在撤房补发时只填 `meetingId` 与三个空数组， `status`/`startedAt`/`hostId` 等出空值 —— 契约标它们全 required， 所以**前端不许按"键在不在"判有没有数据，只能按值判**。 */
         WsMeetingData: components["schemas"]["MeetingStateVo"];
-        /** @description 下行帧 `type: "streams"` 的 data 是**裸数组**（`states.Streams`），不是对象 —— REST 从不单独返回流数组，所以这一帧的根形状在 HTTP 侧不存在。 */
+        /** @description 接收帧 `type: "streams"` 的 data 是**裸数组**（`states.Streams`），不是对象 —— REST 从不单独返回流数组，所以这一帧的根形状在 HTTP 侧不存在。 */
         WsStreamsData: components["schemas"]["StreamVo"][];
         /**
-         * @description 下行帧 `type: "chat"` 的 data。〔与 REST 的**两处**不同，不是只改了名〕 1. 键名 `senderNodeType`（REST 是 `senderEndpointType`）； 2. **值域也不同**：这里过 `NodeTypeOf` 归一成 `edge|cloud`，
+         * @description 接收帧 `type: "chat"` 的 data。〔与 REST 的**两处**不同，不是只改了名〕 1. 键名 `senderNodeType`（REST 是 `senderEndpointType`）； 2. **值域也不同**：这里过 `NodeTypeOf` 归一成 `edge|cloud`，
          *        而 REST 是三方原值透传（`ship`/`shore`/…）。
          *     所以两个通道的这个字段**不能共用一个类型** —— 前端 `useWebSocket.ts:16` 用 `senderNodeType` 是对的。
          */
@@ -4355,7 +4355,7 @@ export interface components {
             /** @description 与 REST 同一个时间格式（Y-m-dTH:i:sP） */
             sentAt: string;
         };
-        /** @description 下行帧 `type: "time"` 的 data —— 校时。这两个键名与 `MeetingStateVo` 里的同名， 但 REST 没有"只回这两个字段"的形状。前端把 `clockDriftMs` 当可选用。 */
+        /** @description 接收帧 `type: "time"` 的 data —— 校时。这两个键名与 `MeetingStateVo` 里的同名， 但 REST 没有"只回这两个字段"的形状。前端把 `clockDriftMs` 当可选用。 */
         WsTimeData: {
             /**
              * Format: int64
@@ -4364,25 +4364,25 @@ export interface components {
             serverTime: number;
             clockDriftMs?: number;
         };
-        /** @description 下行帧 `type: "speaking"` 的 data。**单播**：`room.send(ws, …)` 只发给除发送者外的成员 （`hub.go:430-440`），所以"我自己说了话"这件事不会从这条帧回来。 `participantId` 由服务端从会话补，**不信任上行里带的值**。 */
+        /** @description 接收帧 `type: "speaking"` 的 data。**单播**：`room.send(ws, …)` 只发给除发送者外的成员 （`hub.go:430-440`），所以"我自己说了话"这件事不会从这条帧回来。 `participantId` 由服务端从会话补，**不信任发送里带的值**。 */
         WsSpeakingDown: {
             participantId: string;
             speaking: boolean;
         };
-        /** @description 上行帧 `type: "media"` 的 data。**四个都是可空指针**： "这一项没提"与"提了但值是 false"必须分得开 —— 后端 `UpdateMedia` 收的是 `*bool`， 只把非 nil 的项写进会话。〔历史坑〕这里早先直接反序列化三方 MediaState （词形是 `cameraEnabled`/…），前端发的字段一个都对不上，**媒体意图位恒为 false**。 */
+        /** @description 发送帧 `type: "media"` 的 data。**四个都是可空指针**： "这一项没提"与"提了但值是 false"必须分得开 —— 后端 `UpdateMedia` 收的是 `*bool`， 只把非 nil 的项写进会话。〔历史坑〕这里早先直接反序列化三方 MediaState （词形是 `cameraEnabled`/…），前端发的字段一个都对不上，**媒体意图位恒为 false**。 */
         WsMediaUp: {
             cameraOn?: boolean | null;
             micOn?: boolean | null;
             sharing?: boolean | null;
             recording?: boolean | null;
         };
-        /** @description 上行帧 type=chat 的 data。转发失败只告警不断连（`hub.go:491-493`）。 */
+        /** @description 发送帧 type=chat 的 data。转发失败只告警不断连（`hub.go:491-493`）。 */
         WsChatUp: {
             text: string;
             /** @description 幂等键 */
             clientMessageId?: string;
         };
-        /** @description 上行帧 `type: "speaking"` 的 data —— **只有 `speaking` 一个字段**， `participantId` 由服务端从会话补。〔记账〕前端 `useWebSocket.ts:147-151` 声明了会发这一类， 但全 src **无实际调用点**（本地检测只写 `speakingMap`，不上行）—— 这条上行目前是空转的。 */
+        /** @description 发送帧 `type: "speaking"` 的 data —— **只有 `speaking` 一个字段**， `participantId` 由服务端从会话补。〔记账〕前端 `useWebSocket.ts:147-151` 声明了会发这一类， 但全 src **无实际调用点**（本地检测只写 `speakingMap`，不发送）—— 这条发送目前是空转的。 */
         WsSpeakingUp: {
             speaking: boolean;
         };
@@ -4816,7 +4816,7 @@ export interface operations {
                         sourceFps?: number;
                         /**
                          * Format: double
-                         * @description 该人独立音频路的实测上行；没有给 0
+                         * @description 该人独立音频路的实测发送；没有给 0
                          */
                         associatedAudioBitrateKbps?: number;
                     }[];

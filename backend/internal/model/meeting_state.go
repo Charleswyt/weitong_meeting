@@ -64,7 +64,7 @@ type StreamVo struct {
 	Fps               int    `json:"fps"`
 	SourceBitrateKbps int    `json:"sourceBitrateKbps"`
 	// IngressBitrateKbps 这一路**进入分发面时实测到的出站码率**，与 SourceBitrateKbps 在同一条腿上。
-	// 本端那一路的压缩比分母就是它 —— 不是本端下行接收速率（那是另一条腿，混进来倍率没有意义）。
+	// 本端那一路的压缩比分母就是它 —— 不是本端接收接收速率（那是另一条腿，混进来倍率没有意义）。
 	// 0 = 没给，前端显示"统计中"。不加 omitempty：与 sourceBitrateKbps 同策略，"没给"要显式可判。
 	IngressBitrateKbps int `json:"ingressBitrateKbps"`
 	// CompressionKind 本域语义枚举 none|edgeRoi|cloudSoftwareRoi|unknown：这一路经过哪一道二次压缩。

@@ -181,7 +181,7 @@ backend/AGENTS.md「待补」原文承认"`api/v1/*Res` 是 swagger 装饰，与
 | **A8** `senderEndpointType` | **改文档**（未入 yaml，先记账） | 代码 `chat.go:31` json 键是 `senderEndpointType`；文档写 `senderNodeType` | 待 chat 进 yaml 时一并改，本轮不动 |
 | **B1** `startedAt` 是 `string` 不是 `string\|null` | **改文档** | 代码 `StartedAt string`，未开始给 `""`；前端也按 string | §6.3 两处类型改回 `string`，并写"未开始=空串" |
 | **B2** `sourceBitrateKbps` 的 null 语义 | **改文档**；**本文件初稿的"判据永不触发"是错的，撤回** | 前端从不判 null：`InMeetingView.vue:1781` → `compression.ts:33` 是 `kbps>0 ? … : '—'`。**0 就是"取不到"的编码**，"—"分支实际会触发 | §6.3 类型改 `number`，判据改"0 显示 —"；`*int + omitempty` 的方案**不做** —— 现口径已自洽，改代码只是为文档的一处笔误去冒线上风险 |
-| **B3** 文档/前端标"可选"而运行时恒出现 | **以 schema 为准**：yaml 已按"恒出现"标 `required`，前端手写的 `?` 等接线时由生成类型统一替换，本轮**不为它改前端** | 逐个核对过渲染行为：`avatar`/`positionName`/`creatorName`/`positionCode`/`meetingStartedAt`/`meetingSpanSec` 前端都用 `\|\|`/真值判断，`""`/`0` 与缺键等价，改必填不掩盖缺陷 | 记在 §1 表内；唯一例外见下行 |
+| **B3** 文档/前端标"可选"而运行时恒出现 | **以 schema 为准**：yaml 已按"恒出现"标 `required`，前端手写的 `?` 等接线时由生成类型统一替换，本轮**不为它改前端** | 逐个核对过渲染行为：`avatar`/`positionName`/`creatorName`/`positionCode`/`meetingStartedAt`/`meetingSpanSec` 前端都用 `\|\|`/真值判断，`""`/`0` 与缺键等价，改必填不掩盖缺陷 | 记在 §1 表内；唯一例外见接收 |
 | **B3-例外** `hasVideo`/`hasAudio` | **保留前端 `??` 兜底**，契约仍标 required | `cloudReplay.ts:74-75` 用 `??`，注释（`recording.ts:37`）说"字段缺失才退回推断"—— 那是给**浏览器本地清单**造的对象留的，本地那套不经过 HTTP | 契约里 required；前端 `?` 是本地/云端共用形状的代价，接线时再拆两种形状 |
 | **C1** `meetingNo` 键名 | **已改代码**（2026-10-10，见本仓 `6e47f04`） | 全仓惯例 `meetingNo`（后端 4 处 / 前端 90 处），此处是唯一特例 | 已落 |
 | **C2** `dataMissing` | **改前端**（本文件初稿"需判定是否后端漏发"—— 判定完了：**不是漏发**） | 前端有消费（`RecordingListView.vue:41/42/44/358`），但唯一赋值处是 `:272 dataMissing: !dataFlags[i]`，`dataFlags` 来自 `:221-240 hasLocalData()` 探 IndexedDB/文件句柄 —— **它是浏览器本地派生位，从不经 HTTP** | 从 `api/recording.ts` 的 HTTP interface 摘掉，落到本地清单类型上 |
@@ -270,10 +270,10 @@ backend/AGENTS.md「待补」原文承认"`api/v1/*Res` 是 swagger 装饰，与
 - 信封 `data` 无 omitempty → 服务端**可以**发来 `"data":null`（Go 侧 `Data interface{}` 为 nil）。
   前端原来没有这个分支；现已在 `onmessage` 里加空值丢弃，并核过**后端 7 处构造点今天都不传 nil**，
   所以这是"契约允许、实现未产生"的一种取值，不是补锅。
-- 上行 `media` 的四个键是**可空指针**：`UpdateMedia` 收 `*bool`，"没提这项"与"提了但为 false"必须分得开。
+- 发送 `media` 的四个键是**可空指针**：`UpdateMedia` 收 `*bool`，"没提这项"与"提了但为 false"必须分得开。
   注释里留着历史坑 —— 这里曾直接反序列化三方 `MediaState`（词形 `cameraEnabled`），
   前端发的字段一个都对不上，**媒体意图位恒 false**。
-- 上行 `speaking` 全 src **无调用点**（前端本地检测只写 `speakingMap`）。契约如实标"这条上行目前空转"，
+- 发送 `speaking` 全 src **无调用点**（前端本地检测只写 `speakingMap`）。契约如实标"这条发送目前空转"，
   没删后端分支（删它是另一个决定），只记账。
 
 ### 仍未收口

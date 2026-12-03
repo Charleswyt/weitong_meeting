@@ -21,6 +21,15 @@ export function uploadChatImage(meetingId: number, file: Blob, filename = 'image
   return post<{ url: string }>('/api/v1/chat/images', fd)
 }
 
+// 会中附件和语音同样先落后端，正文只带短路径。kind=voice 时后端按音频文件头验收。
+export function uploadChatFile(meetingId: number, file: Blob, filename: string, kind: 'file' | 'voice') {
+  const fd = new FormData()
+  fd.append('meetingId', String(meetingId))
+  fd.append('kind', kind)
+  fd.append('file', file, filename)
+  return post<{ url: string }>('/api/v1/chat/files', fd, { timeout: 30000, silent: true })
+}
+
 export function sendMessage(data: { meetingId: number; text: string; clientMessageId?: string }) {
   return post<ChatMessageVo>('/api/v1/chat/messages', data)
 }

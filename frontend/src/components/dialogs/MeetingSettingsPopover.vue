@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     title="会议中设置"
-    width="min(460px, calc(100vw - 28px))"
+    width="min(560px, calc(100vw - 28px))"
     @update:model-value="$emit('update:modelValue', $event)"
     @open="syncFromPrefs"
   >
@@ -14,35 +14,37 @@
         <el-tab-pane label="设备" name="devices">
       <el-form label-position="top">
         <el-form-item label="摄像头">
-          <el-select v-model="cameraDevice" style="width: 100%" placeholder="默认" @change="apply">
-            <el-option value="" label="默认摄像头" />
-            <el-option v-for="d in devices.cameras" :key="d.deviceId" :label="labelOf(d, '摄像头')" :value="d.deviceId" />
+          <el-select v-model="cameraDevice" style="width: 100%" @change="apply">
+            <el-option value="__default__" :label="defaultDeviceName(devices.cameras, '摄像头')" />
+            <el-option v-for="d in namedDevices(devices.cameras)" :key="d.deviceId" :label="labelOf(d, '摄像头')" :value="d.deviceId" />
           </el-select>
         </el-form-item>
         <el-form-item label="麦克风">
-          <el-select v-model="micDevice" style="width: 100%" placeholder="默认" @change="apply">
-            <el-option value="" label="默认麦克风" />
-            <el-option v-for="d in devices.microphones" :key="d.deviceId" :label="labelOf(d, '麦克风')" :value="d.deviceId" />
+          <el-select v-model="micDevice" style="width: 100%" @change="apply">
+            <el-option value="__default__" :label="defaultDeviceName(devices.microphones, '麦克风')" />
+            <el-option v-for="d in namedDevices(devices.microphones)" :key="d.deviceId" :label="labelOf(d, '麦克风')" :value="d.deviceId" />
           </el-select>
         </el-form-item>
         <el-form-item label="扬声器">
-          <el-select v-model="speakerDevice" style="width: 100%" placeholder="默认" @change="apply">
-            <el-option value="" label="默认扬声器" />
-            <el-option v-for="d in devices.speakers" :key="d.deviceId" :label="labelOf(d, '扬声器')" :value="d.deviceId" />
+          <el-select v-model="speakerDevice" style="width: 100%" @change="apply">
+            <el-option value="__default__" :label="defaultDeviceName(devices.speakers, '扬声器')" />
+            <el-option v-for="d in namedDevices(devices.speakers)" :key="d.deviceId" :label="labelOf(d, '扬声器')" :value="d.deviceId" />
           </el-select>
         </el-form-item>
         <el-form-item label="麦克风音量">
           <el-slider v-model="micVolume" :min="0" :max="100" @change="apply" />
         </el-form-item>
-        <el-form-item label="画质降噪与弱光增强">
-          <el-switch v-model="videoEnhance" @change="applyEnhance" />
-        </el-form-item>
-        <el-form-item label="背景虚化">
-          <el-switch v-model="bgBlur" @change="apply" />
-        </el-form-item>
-        <el-form-item label="人脸增强">
-          <el-switch v-model="faceEnabled" :disabled="!faceSupported" @change="applyFace" />
-        </el-form-item>
+        <div class="msp-switch-grid">
+          <el-form-item label="画质降噪与弱光增强">
+            <el-switch v-model="videoEnhance" @change="applyEnhance" />
+          </el-form-item>
+          <el-form-item label="背景虚化">
+            <el-switch v-model="bgBlur" @change="apply" />
+          </el-form-item>
+          <el-form-item label="人脸增强">
+            <el-switch v-model="faceEnabled" :disabled="!faceSupported" @change="applyFace" />
+          </el-form-item>
+        </div>
       </el-form>
       <div v-if="statusText" class="msp-status" :class="statusClass">{{ statusText }}</div>
       <div v-if="bgBlurNotice" class="msp-note">{{ bgBlurNotice }}</div>
@@ -53,9 +55,6 @@
         <el-tab-pane label="字幕与术语" name="speech" lazy><slot name="speech" /></el-tab-pane>
       </el-tabs>
     </div>
-    <template #footer>
-      <el-button @click="$emit('update:modelValue', false)">关闭</el-button>
-    </template>
   </el-dialog>
 </template>
 
@@ -73,9 +72,9 @@ const { prefs, devices, error, bgBlurNotice, videoEnhanceEnabled, setVideoEnhanc
 const { supported: faceSupported, enabled: faceEnabled, notice: faceNotice, loadSupport: loadFaceSupport, setEnabled: setFaceEnabled } = useFaceEnhancement()
 
 const tab = ref('devices')
-const cameraDevice = ref('')
-const micDevice = ref('')
-const speakerDevice = ref('')
+const cameraDevice = ref('__default__')
+const micDevice = ref('__default__')
+const speakerDevice = ref('__default__')
 const micVolume = ref(80)
 const bgBlur = ref(false)
 const videoEnhance = ref(videoEnhanceEnabled.value)
@@ -99,9 +98,9 @@ async function syncFromPrefs() {
   statusText.value = ''
   statusClass.value = ''
   const p = await loadPreferences()
-  cameraDevice.value = p?.cameraDeviceId || ''
-  micDevice.value = p?.microphoneDeviceId || ''
-  speakerDevice.value = p?.speakerDeviceId || ''
+  cameraDevice.value = storedDevice(p?.cameraDeviceId)
+  micDevice.value = storedDevice(p?.microphoneDeviceId)
+  speakerDevice.value = storedDevice(p?.speakerDeviceId)
   micVolume.value = p?.micVolume ?? 80
   bgBlur.value = p?.vbMode === 'blur'
   videoEnhance.value = videoEnhanceEnabled.value
@@ -112,6 +111,25 @@ async function syncFromPrefs() {
 
 function labelOf(d: MediaDeviceInfo, fallback: string) {
   return d.label || `${fallback} ${d.deviceId.slice(0, 6)}`
+}
+
+function namedDevices(list: MediaDeviceInfo[]) {
+  return list.filter((d) => d.deviceId && d.deviceId !== 'default')
+}
+
+function defaultDeviceName(list: MediaDeviceInfo[], fallback: string) {
+  const marked = list.find((d) => d.deviceId === 'default' && d.label)
+  const raw = marked?.label || list.find((d) => d.label && d.deviceId !== 'default')?.label || ''
+  const name = raw.replace(/^(默认|Default|Communications)\s*[-–—:]\s*/i, '').trim()
+  return name ? `默认 · ${name}` : `默认${fallback}`
+}
+
+function deviceIdOf(value: string) {
+  return value === '__default__' ? '' : value
+}
+
+function storedDevice(id?: string) {
+  return !id || id === 'default' ? '__default__' : id
 }
 
 async function apply() {
@@ -131,9 +149,9 @@ async function doApply() {
   try {
     await savePreferences({
       ...prefs.value,
-      cameraDeviceId: cameraDevice.value,
-      microphoneDeviceId: micDevice.value,
-      speakerDeviceId: speakerDevice.value,
+      cameraDeviceId: deviceIdOf(cameraDevice.value),
+      microphoneDeviceId: deviceIdOf(micDevice.value),
+      speakerDeviceId: deviceIdOf(speakerDevice.value),
       micVolume: micVolume.value,
       vbMode: bgBlur.value ? 'blur' : 'off',
     })
@@ -192,5 +210,13 @@ function applyEnhance() {
 .msp-body {
   max-height: 58vh;
   overflow-y: auto;
+}
+.msp-switch-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 16px;
+}
+.msp-switch-grid :deep(.el-form-item__label) {
+  line-height: 1.35;
 }
 </style>

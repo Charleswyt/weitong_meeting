@@ -27,6 +27,14 @@ DEFAULT_TERMS = {
     "船舶 CCPD": ["船舶CCPD", "船舶 C C P D", "船舶西西皮迪"],
 }
 
+# 静音或底噪时，识别器会反复吐出这类口头禅。整句只由它们组成就丢掉。
+_BACKCHANNEL = re.compile(r"^(?:是的|是啊|好的|对的|嗯+|啊+|呃+|哦+|噢+|对|好)+$")
+
+
+def is_backchannel(text):
+    bare = re.sub(r"[\s，。！？、,.!?~～…·；;：:\"'“”‘’（）()【】\[\]\-—]+", "", text or "")
+    return not bare or bool(_BACKCHANNEL.fullmatch(bare))
+
 
 def words(body):
     if isinstance(body, str):

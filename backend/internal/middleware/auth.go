@@ -17,6 +17,7 @@ const (
 	recordingsPrefix = "/api/v1/recordings/"
 	usersPrefix      = "/api/v1/users/"
 	chatImagesPrefix = "/api/v1/chat/images/"
+	chatFilesPrefix  = "/api/v1/chat/files/"
 )
 
 // acceptsQueryToken 判定这条请求能不能用 ?token= 票参代替 Authorization 头。
@@ -36,7 +37,7 @@ func acceptsQueryToken(r *ghttp.Request) bool {
 	if strings.HasPrefix(path, meetingsPrefix) {
 		return isMediaFrameStream(path)
 	}
-	if isAvatarRead(path) || isChatImageRead(path) {
+	if isAvatarRead(path) || isChatImageRead(path) || isChatFileRead(path) {
 		return true
 	}
 	if !strings.HasPrefix(path, recordingsPrefix) {
@@ -92,7 +93,16 @@ func isAvatarRead(path string) bool {
 
 // isChatImageRead 形状恒为 /api/v1/chat/images/{数字}：会中聊天里的 <img> 带不了请求头。
 func isChatImageRead(path string) bool {
-	id, found := strings.CutPrefix(path, chatImagesPrefix)
+	return numericTail(path, chatImagesPrefix)
+}
+
+// isChatFileRead 形状恒为 /api/v1/chat/files/{数字}：语音条的 <audio> 和附件下载带不了请求头。
+func isChatFileRead(path string) bool {
+	return numericTail(path, chatFilesPrefix)
+}
+
+func numericTail(path, prefix string) bool {
+	id, found := strings.CutPrefix(path, prefix)
 	if !found || id == "" {
 		return false
 	}

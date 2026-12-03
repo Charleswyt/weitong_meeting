@@ -31,7 +31,7 @@
           >传输方式<small>{{
             row.value.transportMode === "original"
               ? "直接转发原始画面，延迟最低；若带宽受限可切至压缩转发。"
-              : "由云端按目标码率与策略二次压缩，节省下行带宽。"
+              : "由云端按目标码率与策略二次压缩，节省接收带宽。"
           }}</small></span
         >
         <select
@@ -47,7 +47,9 @@
       <template v-if="row.value.transportMode === 'cloud'">
         <label class="field"
           ><span
-            >压缩策略<small>{{ hints[row.value.encodingStrategy] }}</small></span
+            >压缩策略<small>{{
+              hints[row.value.encodingStrategy]
+            }}</small></span
           >
           <select
             v-model="row.value.encodingStrategy"

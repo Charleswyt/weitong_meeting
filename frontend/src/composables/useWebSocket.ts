@@ -9,7 +9,7 @@ import type { ChatMessageVo } from '@/api/chat'
 import type { components } from '@/types/api.gen'
 
 /**
- * 下行帧的信封。契约里 `WsEvent` 恒两键（`hub.go:22-25`，均无 omitempty，
+ * 接收帧的信封。契约里 `WsEvent` 恒两键（`hub.go:22-25`，均无 omitempty，
  * 所以 `data` 为 nil 时线上是 `"data":null` 而不是缺键）。
  * 这里按 `type` 收成判别联合 —— 以前是 `data: any`，等于把九类帧的形状全交给运行时。
  */
@@ -21,6 +21,9 @@ export type WsEvent =
   | { type: 'time'; data: components['schemas']['WsTimeData'] }
   | { type: 'speaking'; data: components['schemas']['WsSpeakingDown'] }
   | { type: 'talk'; data: TalkFloor }
+  | { type: 'hand'; data: { participantId?: string; raised?: boolean } }
+  | { type: 'hands'; data: { ids?: string[] } }
+  | { type: 'react'; data: { participantId?: string; emoji?: string } }
   | { type: 'mute_all'; data: { byUserId?: number } }
   | { type: 'kicked'; data: { meetingId?: number; reason?: string } }
   | { type: 'title_changed'; data: { meetingId?: number; title?: string; byName?: string } }
@@ -74,6 +77,10 @@ export function useWebSocket() {
   let currentMeetingId = 0
   let onMuteAllCb: (() => void) | null = null
   let onTalkCb: ((floor: TalkFloor) => void) | null = null
+  let onHandCb: ((participantId: string, raised: boolean) => void) | null = null
+  let onHandsCb: ((ids: string[]) => void) | null = null
+  let onReactCb: ((participantId: string, emoji: string) => void) | null = null
+  let onChatCb: ((msg: ChatLine) => void) | null = null
   let onKickedCb: ((reason: string) => void) | null = null
   let onReconnectedCb: (() => void) | null = null
   let onTitleChangedCb: ((payload: { title: string; byName?: string }) => void) | null = null
@@ -165,6 +172,7 @@ export function useWebSocket() {
           break
         case 'chat':
           messages.value.push(evt.data)
+          onChatCb?.(evt.data)
           break
         case 'speaking':
           speakingMap.value = { ...speakingMap.value, [evt.data.participantId]: !!evt.data.speaking }
@@ -172,6 +180,21 @@ export function useWebSocket() {
         case 'talk':
           if (evt.data) onTalkCb?.(evt.data)
           break
+        case 'hand': {
+          const d = evt.data as { participantId?: string; raised?: boolean }
+          if (d?.participantId) onHandCb?.(d.participantId, !!d.raised)
+          break
+        }
+        case 'hands': {
+          const d = evt.data as { ids?: string[] }
+          onHandsCb?.(Array.isArray(d?.ids) ? d.ids : [])
+          break
+        }
+        case 'react': {
+          const d = evt.data as { participantId?: string; emoji?: string }
+          if (d?.participantId && d.emoji) onReactCb?.(d.participantId, d.emoji)
+          break
+        }
         case 'mute_all':
           onMuteAllCb?.()
           break
@@ -252,7 +275,7 @@ export function useWebSocket() {
     reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY)
   }
 
-  function send(type: 'media' | 'chat' | 'speaking' | 'telemetry', data: any) {
+  function send(type: 'media' | 'chat' | 'speaking' | 'telemetry' | 'hand' | 'react', data: any) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type, data }))
     }
@@ -306,6 +329,10 @@ export function useWebSocket() {
 
   function onMuteAll(cb: () => void) { onMuteAllCb = cb }
   function onTalk(cb: (floor: TalkFloor) => void) { onTalkCb = cb }
+  function onHand(cb: (participantId: string, raised: boolean) => void) { onHandCb = cb }
+  function onHands(cb: (ids: string[]) => void) { onHandsCb = cb }
+  function onReact(cb: (participantId: string, emoji: string) => void) { onReactCb = cb }
+  function onChat(cb: (msg: ChatLine) => void) { onChatCb = cb }
   function onKicked(cb: (reason: string) => void) { onKickedCb = cb }
   function onReconnected(cb: () => void) { onReconnectedCb = cb }
   function onTitleChanged(cb: (payload: { title: string; byName?: string }) => void) { onTitleChangedCb = cb }
@@ -332,6 +359,10 @@ export function useWebSocket() {
     sendChat,
     onMuteAll,
     onTalk,
+    onHand,
+    onHands,
+    onReact,
+    onChat,
     onKicked,
     onReconnected,
     onTitleChanged,

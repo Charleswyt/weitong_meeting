@@ -100,6 +100,11 @@ var Main = gcmd.Command{
 			} else if n > 0 {
 				glog.Infof(ctx, "已清理 %d 张过期聊天图片", n)
 			}
+			if n, err := service.CleanupExpiredChatFiles(ctx); err != nil {
+				glog.Warningf(ctx, "%v", err)
+			} else if n > 0 {
+				glog.Infof(ctx, "已清理 %d 个过期聊天附件", n)
+			}
 		}
 		go cleanupInterview(ctx)
 		if _, err := gcron.Add(ctx, "0 0 3 * * *", cleanupInterview, "interview-account-cleanup"); err != nil {
@@ -232,6 +237,8 @@ var Main = gcmd.Command{
 				g.POST("/messages", chatCtrl.SendMessage)
 				g.POST("/images", chatCtrl.UploadImage)
 				g.GET("/images/:id", chatCtrl.Image)
+				g.POST("/files", chatCtrl.UploadFile)
+				g.GET("/files/:id", chatCtrl.File)
 			})
 
 			group.Group("/settings", func(g *ghttp.RouterGroup) {

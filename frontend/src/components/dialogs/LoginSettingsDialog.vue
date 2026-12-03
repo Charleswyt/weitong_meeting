@@ -100,7 +100,10 @@
             <div class="ls-meter">
               <span>输出音量</span>
               <div class="ls-meter-bar ls-meter-out">
-                <span class="ls-meter-fill" :style="{ width: speakerLevel + '%' }" />
+                <span
+                  class="ls-meter-fill"
+                  :style="{ width: speakerLevel + '%' }"
+                />
               </div>
             </div>
             <h4>麦克风</h4>
@@ -124,7 +127,10 @@
             <div class="ls-meter">
               <span>输入电平</span>
               <div class="ls-meter-bar">
-                <span class="ls-meter-fill" :style="{ width: micLevel + '%' }" />
+                <span
+                  class="ls-meter-fill"
+                  :style="{ width: micLevel + '%' }"
+                />
               </div>
             </div>
             <p class="ls-hint">
@@ -223,8 +229,17 @@
     </div>
 
     <!-- 吐个槽：典型问题半星评分 -->
-    <div v-if="feedbackOpen" class="modal-overlay show fb-overlay" @click.self="feedbackOpen = false">
-      <div class="modal-box fb-modal-box" role="dialog" aria-modal="true" aria-label="吐个槽">
+    <div
+      v-if="feedbackOpen"
+      class="modal-overlay show fb-overlay"
+      @click.self="feedbackOpen = false"
+    >
+      <div
+        class="modal-box fb-modal-box"
+        role="dialog"
+        aria-modal="true"
+        aria-label="吐个槽"
+      >
         <header class="modal-header">
           <div class="wt-dlg-head-left">
             <i class="wt-dlg-icon ri-chat-smile-2-line" />
@@ -266,7 +281,11 @@
           </label>
         </div>
         <footer class="modal-footer">
-          <button type="button" class="btn-cancel" @click="feedbackOpen = false">
+          <button
+            type="button"
+            class="btn-cancel"
+            @click="feedbackOpen = false"
+          >
             取消
           </button>
           <button
@@ -275,7 +294,9 @@
             :disabled="feedbackSubmitting"
             @click="submitFeedback"
           >
-            <i class="ri-send-plane-line" />{{ feedbackSubmitting ? "提交中..." : "提交" }}
+            <i class="ri-send-plane-line" />{{
+              feedbackSubmitting ? "提交中..." : "提交"
+            }}
           </button>
         </footer>
       </div>
@@ -373,7 +394,11 @@ async function submitFeedback() {
   feedbackSubmitting.value = true;
   try {
     await submitFeedbackApi(
-      feedbackItems.value.map((i) => ({ id: i.id, label: i.label, score: i.score })),
+      feedbackItems.value.map((i) => ({
+        id: i.id,
+        label: i.label,
+        score: i.score,
+      })),
       more,
     );
     feedbackOpen.value = false;
@@ -623,7 +648,7 @@ async function runNetCheck() {
       grade === "good"
         ? "网络良好，可流畅进行视频会议"
         : grade === "fair"
-          ? "网络一般，建议减少同时上行路数"
+          ? "网络一般，建议减少同时发送路数"
           : "时延偏高，会议体验可能受影响";
   }
   netBusy.value = false;

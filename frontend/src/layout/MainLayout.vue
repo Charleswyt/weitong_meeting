@@ -165,13 +165,13 @@
           <span class="device-value">{{ meetingDurationText }}</span>
         </div>
         <div class="device-row">
-          <span class="device-label">本端媒体上行</span>
+          <span class="device-label">本端媒体发送</span>
           <span class="device-value">{{
             measuredRateText(meetingStore.mediaStats?.upKbps)
           }}</span>
         </div>
         <div class="device-row">
-          <span class="device-label">本端媒体下行</span>
+          <span class="device-label">本端媒体接收</span>
           <span class="device-value">{{
             measuredRateText(meetingStore.mediaStats?.downKbps)
           }}</span>
@@ -232,6 +232,7 @@
         v-if="meetingStore.inMeeting && route.name !== 'InMeeting'"
         type="button"
         class="return-meeting-banner"
+        :class="{ 'is-expiring': awayExpiring }"
         @click="router.push(`/meeting/${meetingStore.meetingId}`)"
       >
         <span class="return-meeting-dot" />
@@ -239,7 +240,10 @@
           正在会议中{{ meetingStore.title ? `：${meetingStore.title}` : "" }}
           <span class="return-meeting-meta">
             · 在会 {{ meetingStore.participants.length }} 人
-            <template v-if="awayDurationText">
+            <template v-if="awayExpiring">
+              · 即将离开会议 {{ awayRemainText }}</template
+            >
+            <template v-else-if="awayDurationText">
               · 离开画面 {{ awayDurationText }}</template
             >
           </span>
@@ -536,6 +540,9 @@ const deviceState = computed(() => ({
 const showMeetingInfo = computed(
   () => meetingStore.inMeeting && route.name === "InMeeting",
 );
+const isAwayFromMeeting = computed(
+  () => meetingStore.inMeeting && route.name !== "InMeeting",
+);
 
 // computed 里的 Date.now() 不是响应依赖，会中时长会停在第一次渲染值；
 // 会中信息卡可见时每秒推一次 nowTick，让时长跟着走。
@@ -561,9 +568,6 @@ onBeforeUnmount(() => {
 });
 
 const awayStartMs = ref(0);
-const isAwayFromMeeting = computed(
-  () => meetingStore.inMeeting && route.name !== "InMeeting",
-);
 
 watch(
   isAwayFromMeeting,
@@ -585,6 +589,60 @@ const awayDurationText = computed(() => {
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+});
+
+// 离开会中页会断开这条连接。服务端约 30 秒收不到连接就收回本端会话，
+// 再点「返回会议」进的是已经不在的会议室。这 30 秒横幅变红并倒计时，到点离会、横幅消失。
+const AWAY_LIMIT_SEC = 30;
+const AWAY_WARN_SEC = 30;
+
+const awaySeconds = computed(() => {
+  void nowTick.value;
+  if (!awayStartMs.value) return 0;
+  return Math.max(0, Math.floor((nowTick.value - awayStartMs.value) / 1000));
+});
+
+const awayExpiring = computed(
+  () =>
+    isAwayFromMeeting.value &&
+    awaySeconds.value >= AWAY_LIMIT_SEC - AWAY_WARN_SEC &&
+    awaySeconds.value < AWAY_LIMIT_SEC,
+);
+
+const awayRemainText = computed(() => {
+  const remain = Math.max(0, AWAY_LIMIT_SEC - awaySeconds.value);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(remain / 60))}:${pad(remain % 60)}`;
+});
+
+let awayClosing = false;
+watch(awaySeconds, (sec) => {
+  if (!isAwayFromMeeting.value || sec < AWAY_LIMIT_SEC || awayClosing) return;
+  awayClosing = true;
+  void meetingStore.leave().finally(() => {
+    awayClosing = false;
+  });
+});
+
+let awayProbe: number | undefined;
+watch(
+  isAwayFromMeeting,
+  (away) => {
+    if (awayProbe !== undefined) {
+      window.clearInterval(awayProbe);
+      awayProbe = undefined;
+    }
+    if (!away) return;
+    const probe = () => {
+      void meetingStore.validateRestored();
+    };
+    probe();
+    awayProbe = window.setInterval(probe, 5000);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  if (awayProbe !== undefined) window.clearInterval(awayProbe);
 });
 
 const meetingDurationText = computed(() => {
@@ -1629,6 +1687,9 @@ async function onUserCommand(cmd: string) {
   font-weight: 500;
   cursor: pointer;
   text-align: left;
+}
+.return-meeting-banner.is-expiring {
+  background: linear-gradient(90deg, #dc2626, #b91c1c);
 }
 .return-meeting-dot {
   width: 8px;

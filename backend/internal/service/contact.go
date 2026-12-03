@@ -10,6 +10,7 @@ import (
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/glog"
 
+	"cloud-conference-backend/internal/dao"
 	"cloud-conference-backend/internal/email"
 	"cloud-conference-backend/internal/errs"
 )
@@ -23,17 +24,19 @@ const (
 
 // ContactVo 通讯录里的一位好友。邮箱/手机只给脱敏值：通讯录是"认识这个人"，不是"拿到他的联系方式"。
 type ContactVo struct {
-	UserId      int64  `json:"userId"`
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-	Avatar      string `json:"avatar"`
-	Email       string `json:"email"`
-	Mobile      string `json:"mobile"`
-	HasEmail    bool   `json:"hasEmail"`
-	AccountType string `json:"accountType"`
-	Remark      string `json:"remark"`
-	AddedAt     string `json:"addedAt"`
-	IsContact   bool   `json:"isContact"`
+	UserId        int64  `json:"userId"`
+	Username      string `json:"username"`
+	DisplayName   string `json:"displayName"`
+	Avatar        string `json:"avatar"`
+	Email         string `json:"email"`
+	Mobile        string `json:"mobile"`
+	HasEmail      bool   `json:"hasEmail"`
+	AccountType   string `json:"accountType"`
+	Remark        string `json:"remark"`
+	AddedAt       string `json:"addedAt"`
+	IsContact     bool   `json:"isContact"`
+	MeetingCount  int    `json:"meetingCount"`
+	LastMeetingAt string `json:"lastMeetingAt"`
 }
 
 type ContactInviteResult struct {
@@ -119,11 +122,76 @@ func (s *ContactService) ListContacts(ctx context.Context, ownerId int64) ([]Con
 	if err != nil {
 		return nil, fmt.Errorf("查询通讯录失败: %w", err)
 	}
+	stats := sharedMeetingStats(ctx, ownerId)
 	out := make([]ContactVo, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, r.toVo(true))
+		vo := r.toVo(true)
+		if st, ok := stats[r.Id]; ok {
+			vo.MeetingCount = st.count
+			vo.LastMeetingAt = st.last
+		}
+		out = append(out, vo)
 	}
 	return out, nil
+}
+
+// pairStat 是我和某个人共同参加过的会议：按 meeting_attendance 里同一场会的两行来算，
+// 不看当时是不是好友。加上好友之后，列表就能读到已经记下来的次数。
+type pairStat struct {
+	count int
+	last  string
+}
+
+func sharedMeetingStats(ctx context.Context, ownerId int64) map[int64]pairStat {
+	out := map[int64]pairStat{}
+	if ownerId == 0 {
+		return out
+	}
+	att := dao.MeetingAttendance.Table()
+	c := dao.MeetingAttendance.Columns()
+	type row struct {
+		UserId int64  `orm:"USER_ID"`
+		Cnt    int    `orm:"CNT"`
+		LastAt string `orm:"LAST_AT"`
+	}
+	var rows []row
+	sql := fmt.Sprintf(
+		`SELECT b.%s AS USER_ID, COUNT(1) AS CNT, MAX(b.%s) AS LAST_AT
+		   FROM %s a
+		   JOIN %s b ON b.%s = a.%s AND b.%s <> a.%s
+		  WHERE a.%s = ?
+		  GROUP BY b.%s`,
+		c.UserId, c.LastJoinedAt,
+		att, att,
+		c.MeetingId, c.MeetingId, c.UserId, c.UserId,
+		c.UserId, c.UserId,
+	)
+	if err := g.DB().GetScan(ctx, &rows, sql, ownerId); err != nil {
+		glog.Warningf(ctx, "统计共同参会次数失败: %v", err)
+		return out
+	}
+	for _, r := range rows {
+		if r.UserId == 0 || r.Cnt <= 0 {
+			continue
+		}
+		out[r.UserId] = pairStat{count: r.Cnt, last: formatMeetingAt(r.LastAt)}
+	}
+	return out
+}
+
+func formatMeetingAt(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05")
+	}
+	raw = strings.Replace(raw, "T", " ", 1)
+	if len(raw) >= 19 {
+		return raw[:19]
+	}
+	return raw
 }
 
 // SearchUsers 按登录名/显示名模糊查，或按完整邮箱/手机号精确查，用于"添加好友"。

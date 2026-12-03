@@ -119,6 +119,9 @@ type Room struct {
 	// talk 是语音对讲话权，由 ApplyTalk 读写。
 	talk   TalkFloor
 	talkMu sync.Mutex
+	// hands 是当前举着手的人，participantId → 本系统用户。离开时放下。
+	hands   map[string]int64
+	handsMu sync.Mutex
 	// lastClockSent 只由 poll 协程读写，把对时广播压到几秒一次。
 	lastClockSent time.Time
 }
@@ -173,8 +176,14 @@ func (h *Hub) Serve(r *ghttp.Request) {
 	}
 
 	room := h.bindClient(meetingId, ws, userId)
+	room.pushHands(ws)
 	room.readPump(ws, userId)
-	h.unbindClient(meetingId, ws)
+	if pid := h.unbindClient(meetingId, ws); pid != "" {
+		room.broadcast(WsEvent{Type: "hand", Data: map[string]interface{}{
+			"participantId": pid,
+			"raised":        false,
+		}})
+	}
 	ws.Close()
 }
 
@@ -190,21 +199,29 @@ func (h *Hub) bindClient(meetingId int64, ws *ghttp.WebSocket, userId int64) *Ro
 }
 
 // unbindClient 在同一把枢纽锁内摘掉连接，房间空了才停轮询。
-func (h *Hub) unbindClient(meetingId int64, ws *ghttp.WebSocket) {
+// 返回值是这位刚离开、且当时举着手的参会人，调用方负责广播放下。
+func (h *Hub) unbindClient(meetingId int64, ws *ghttp.WebSocket) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	room, ok := h.rooms[meetingId]
 	if !ok {
-		return
+		return ""
 	}
 	room.clientsMu.Lock()
+	c := room.clients[ws]
 	delete(room.clients, ws)
 	empty := len(room.clients) == 0
 	room.clientsMu.Unlock()
+	raisedBy := ""
+	if c != nil {
+		raisedBy = room.clearHand(c.userId)
+	}
 	if empty && len(h.registry.SessionsSnapshot(meetingId)) == 0 {
 		room.cancel()
 		delete(h.rooms, meetingId)
+		return ""
 	}
+	return raisedBy
 }
 
 func (h *Hub) ensureRoom(meetingId int64) *Room {
@@ -606,6 +623,69 @@ func (c *wsClient) write(ws *ghttp.WebSocket, payload []byte) {
 	}
 }
 
+func allowedReaction(emoji string) bool {
+	switch emoji {
+	case "👍", "👏", "😄", "❤️", "🎉", "👋":
+		return true
+	default:
+		return false
+	}
+}
+
+func (room *Room) setHand(participantId string, userId int64, raised bool) {
+	if participantId == "" {
+		return
+	}
+	room.handsMu.Lock()
+	defer room.handsMu.Unlock()
+	if room.hands == nil {
+		room.hands = map[string]int64{}
+	}
+	if raised {
+		room.hands[participantId] = userId
+		return
+	}
+	delete(room.hands, participantId)
+}
+
+func (room *Room) clearHand(userId int64) string {
+	room.handsMu.Lock()
+	defer room.handsMu.Unlock()
+	for id, uid := range room.hands {
+		if uid == userId {
+			delete(room.hands, id)
+			return id
+		}
+	}
+	return ""
+}
+
+func (room *Room) pushHands(ws *ghttp.WebSocket) {
+	room.handsMu.Lock()
+	ids := make([]string, 0, len(room.hands))
+	for id := range room.hands {
+		ids = append(ids, id)
+	}
+	room.handsMu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+	room.sendOne(ws, WsEvent{Type: "hands", Data: map[string]interface{}{"ids": ids}})
+}
+
+func (room *Room) sendOne(ws *ghttp.WebSocket, evt WsEvent) {
+	payload, err := json.Marshal(evt)
+	if err != nil {
+		return
+	}
+	room.clientsMu.Lock()
+	c := room.clients[ws]
+	room.clientsMu.Unlock()
+	if c != nil {
+		c.write(ws, payload)
+	}
+}
+
 func (room *Room) readPump(ws *ghttp.WebSocket, userId int64) {
 	ctx := context.Background()
 	for {
@@ -673,6 +753,29 @@ func (room *Room) readPump(ws *ghttp.WebSocket, userId int64) {
 					"speaking":      payload.Speaking,
 				}})
 			}
+		case "hand":
+			var payload struct {
+				Raised bool `json:"raised"`
+			}
+			if b, _ := json.Marshal(evt.Data); json.Unmarshal(b, &payload) != nil || sess.ParticipantId == "" {
+				continue
+			}
+			room.setHand(sess.ParticipantId, userId, payload.Raised)
+			room.broadcast(WsEvent{Type: "hand", Data: map[string]interface{}{
+				"participantId": sess.ParticipantId,
+				"raised":        payload.Raised,
+			}})
+		case "react":
+			var payload struct {
+				Emoji string `json:"emoji"`
+			}
+			if b, _ := json.Marshal(evt.Data); json.Unmarshal(b, &payload) != nil || !allowedReaction(payload.Emoji) {
+				continue
+			}
+			room.send(ws, WsEvent{Type: "react", Data: map[string]interface{}{
+				"participantId": sess.ParticipantId,
+				"emoji":         payload.Emoji,
+			}})
 		}
 	}
 }

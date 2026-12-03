@@ -149,7 +149,7 @@ func (c *Controller) Media(r *ghttp.Request) {
 		return
 	}
 	// 来取流这件事本身就是"我要收这路"的意图，先把它报给上游再解析地址：
-	// 实测没人关注的流会被饿着（下行 ~70kbps、首字节 700ms+，关注后 ~176kbps、1ms），
+	// 实测没人关注的流会被饿着（接收 ~70kbps、首字节 700ms+，关注后 ~176kbps、1ms），
 	// 而前端那次 fire-and-forget 的关注上报和这里的取流是并发的，等它落地再来取就晚了。
 	c.focusPublication(r.Context(), room, sess, alias.PublicationId)
 	state, source, gone := c.stateWithPublication(r.Context(), room, sess, alias.PublicationId)

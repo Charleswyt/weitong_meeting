@@ -3,7 +3,7 @@
     <div class="ct-topbar">
       <div class="ct-title">
         <span class="ct-title-text">通讯录</span>
-        <span class="ct-count">{{ contacts.length }}</span>
+        <span class="ct-count" :title="`${contacts.length} 位好友`"><b>{{ contacts.length }}</b><span>人</span></span>
       </div>
       <div class="ct-toolbar">
         <div class="ct-search-wrap">
@@ -18,34 +18,63 @@
 
     <div class="ct-body">
       <section class="ct-list-pane">
-        <div v-if="loading" class="ct-hint">加载中…</div>
-        <template v-else-if="filtered.length">
+        <div class="ct-groups">
+          <button type="button" class="ct-group" :class="{ on: !activeGroupId }" @click="activeGroupId = null">全部</button>
           <button
-            v-for="c in filtered"
-            :key="c.userId"
+            v-for="g in groups"
+            :key="g.id"
             type="button"
-            class="ct-row"
-            :class="{ active: selected?.userId === c.userId }"
-            @click="selectedId = c.userId"
-          >
-            <span class="ct-avatar">
-              <img v-if="avatarSrcFor(String(c.userId), c.avatar)" :src="avatarSrcFor(String(c.userId), c.avatar)" :alt="c.displayName" @error="markAvatarBroken(String(c.userId))" />
-              <em v-else>{{ contactLabel(c).charAt(0) }}</em>
-            </span>
-            <span class="ct-row-main">
-              <span class="ct-row-name">{{ contactLabel(c) }}</span>
-              <span class="ct-row-sub">
-                <template v-if="c.remark">{{ c.displayName }} · </template>@{{ c.username }}
-              </span>
-            </span>
-            <span v-if="c.hasEmail" class="ct-badge" title="已绑定邮箱，邀请时会收到邮件"><i class="ri-mail-line" /></span>
+            class="ct-group"
+            :class="{ on: activeGroupId === g.id }"
+            @click="activeGroupId = g.id"
+          >{{ g.name }}</button>
+          <button type="button" class="ct-group ct-group-add" title="新建分组" @click="createGroup"><i class="ri-add-line" /></button>
+        </div>
+        <div v-if="activeGroup" class="ct-group-actions">
+          <button type="button" class="ct-primary ct-small" :disabled="starting || !activeGroup.userIds.length" @click="startGroup('quick')">
+            <i class="ri-vidicon-line" />分组会议
           </button>
-        </template>
+          <button type="button" class="ct-primary ct-small" :disabled="starting || !activeGroup.userIds.length" @click="startGroup('voice')">
+            <i class="ri-mic-line" />分组语音
+          </button>
+          <button type="button" class="ct-link ct-link-muted" @click="removeGroup(activeGroup)">删除分组</button>
+        </div>
+        <div v-if="loading" class="ct-hint">加载中…</div>
+        <div v-else-if="sections.length" class="ct-book">
+          <div class="ct-sections">
+            <div v-for="sec in sections" :key="sec.letter" :ref="(el) => bindLetter(sec.letter, el)" class="ct-section">
+              <div class="ct-letter">{{ sec.letter }}</div>
+              <button
+                v-for="c in sec.items"
+                :key="c.userId"
+                type="button"
+                class="ct-row"
+                :class="{ active: selected?.userId === c.userId }"
+                @click="selectedId = c.userId"
+              >
+                <span class="ct-avatar">
+                  <img v-if="avatarSrcFor(String(c.userId), c.avatar)" :src="avatarSrcFor(String(c.userId), c.avatar)" :alt="c.displayName" @error="markAvatarBroken(String(c.userId))" />
+                  <em v-else>{{ contactLabel(c).charAt(0) }}</em>
+                </span>
+                <span class="ct-row-main">
+                  <span class="ct-row-name">{{ contactLabel(c) }}</span>
+                  <span class="ct-row-sub">
+                    <template v-if="c.remark">{{ c.displayName }} · </template>@{{ c.username }}
+                  </span>
+                </span>
+                <span v-if="c.hasEmail" class="ct-badge" title="已绑定邮箱，邀请时会收到邮件"><i class="ri-mail-line" /></span>
+              </button>
+            </div>
+          </div>
+          <div v-if="sections.length > 1" class="ct-index">
+            <button v-for="sec in sections" :key="sec.letter" type="button" @click="jumpLetter(sec.letter)">{{ sec.letter }}</button>
+          </div>
+        </div>
         <div v-else class="ct-empty">
           <div class="ct-empty-icon ri-contacts-book-line" />
-          <div class="ct-empty-title">{{ keyword ? '没有匹配的好友' : '通讯录还是空的' }}</div>
-          <div class="ct-empty-sub">{{ keyword ? '换个关键词试试' : '添加好友后，开会时可以直接从通讯录邀请' }}</div>
-          <button v-if="!keyword" type="button" class="ct-primary ct-empty-btn" @click="openAdd">
+          <div class="ct-empty-title">{{ emptyTitle }}</div>
+          <div class="ct-empty-sub">{{ emptySub }}</div>
+          <button v-if="!keyword && !activeGroupId" type="button" class="ct-primary ct-empty-btn" @click="openAdd">
             <i class="ri-user-add-line" />添加好友
           </button>
         </div>
@@ -101,6 +130,23 @@
             <div class="ct-field">
               <dt>添加时间</dt>
               <dd>{{ selected.addedAt || '—' }}</dd>
+            </div>
+            <div class="ct-field">
+              <dt>上次会议时间</dt>
+              <dd>{{ lastMeetingText(selected) }}</dd>
+            </div>
+            <div class="ct-field">
+              <dt>会议次数</dt>
+              <dd>{{ meetingCountText(selected) }}</dd>
+            </div>
+            <div v-if="groups.length" class="ct-field">
+              <dt>分组</dt>
+              <dd class="ct-group-picks">
+                <label v-for="g in groups" :key="g.id" class="ct-pick">
+                  <input type="checkbox" :checked="g.userIds.includes(selected.userId)" @change="toggleMember(g.id, selected.userId)" />
+                  {{ g.name }}
+                </label>
+              </dd>
             </div>
           </dl>
 
@@ -164,37 +210,174 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   addContact, contactLabel, listContacts, removeContact, searchUsers, updateContactRemark,
   type ContactVo,
 } from '@/api/contact'
+import { useUserStore } from '@/store/user'
 import { avatarSrcFor, markAvatarBroken } from '@/utils/avatarImage'
+import { loadContactGroups, saveContactGroups, type ContactGroup } from '@/utils/contactGroups'
+import { nameInitial, sortByName } from '@/utils/nameIndex'
+import { startQuickMeeting, type LaunchKind } from '@/utils/startMeeting'
 
+const router = useRouter()
+const userStore = useUserStore()
 const contacts = ref<ContactVo[]>([])
 const loading = ref(false)
 const keyword = ref('')
 const selectedId = ref<number | null>(null)
+const groups = ref<ContactGroup[]>([])
+const activeGroupId = ref<string | null>(null)
+const starting = ref(false)
+const letterPos = new Map<string, HTMLElement>()
 
-const filtered = computed(() => {
+const activeGroup = computed(() => groups.value.find((g) => g.id === activeGroupId.value) || null)
+const shown = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  if (!kw) return contacts.value
-  return contacts.value.filter((c) =>
-    [c.remark, c.displayName, c.username].some((v) => (v || '').toLowerCase().includes(kw)),
-  )
+  let list = contacts.value
+  if (activeGroup.value) {
+    const ids = new Set(activeGroup.value.userIds)
+    list = list.filter((c) => ids.has(c.userId))
+  }
+  if (kw) {
+    list = list.filter((c) =>
+      [c.remark, c.displayName, c.username].some((v) => (v || '').toLowerCase().includes(kw)),
+    )
+  }
+  return sortByName(list, contactLabel)
+})
+const sections = computed(() => {
+  const out: { letter: string; items: ContactVo[] }[] = []
+  for (const c of shown.value) {
+    const letter = nameInitial(contactLabel(c))
+    const last = out[out.length - 1]
+    if (!last || last.letter !== letter) out.push({ letter, items: [c] })
+    else last.items.push(c)
+  }
+  return out
 })
 const selected = computed(() => contacts.value.find((c) => c.userId === selectedId.value) || null)
+const emptyTitle = computed(() => {
+  if (keyword.value.trim()) return '没有匹配的好友'
+  if (activeGroup.value) return '这个分组还没有好友'
+  return '通讯录还是空的'
+})
+const emptySub = computed(() => {
+  if (keyword.value.trim()) return '换个关键词试试'
+  if (activeGroup.value) return '在好友详情里勾选这个分组，或先添加好友'
+  return '添加好友后，开会时可以直接从通讯录邀请'
+})
+
+function lastMeetingText(c: ContactVo) {
+  if (c.lastMeetingAt) return c.lastMeetingAt
+  if (c.meetingCount === undefined) return '—'
+  return '暂无'
+}
+function meetingCountText(c: ContactVo) {
+  if (c.meetingCount === undefined) return '—'
+  return `${c.meetingCount} 次`
+}
+
+function persistGroups() {
+  saveContactGroups(userStore.userInfo?.id || 0, groups.value)
+}
+function reloadGroups() {
+  const known = new Set(contacts.value.map((c) => c.userId))
+  groups.value = loadContactGroups(userStore.userInfo?.id || 0).map((g) => ({
+    ...g,
+    userIds: g.userIds.filter((id) => known.has(id)),
+  }))
+  if (activeGroupId.value && !groups.value.some((g) => g.id === activeGroupId.value)) activeGroupId.value = null
+}
+
+function bindLetter(letter: string, el: unknown) {
+  if (el instanceof HTMLElement) letterPos.set(letter, el)
+  else letterPos.delete(letter)
+}
+function jumpLetter(letter: string) {
+  letterPos.get(letter)?.scrollIntoView({ block: 'start' })
+}
 
 async function load() {
   loading.value = true
   try {
     contacts.value = (await listContacts()).data || []
+    reloadGroups()
     if (selectedId.value && !contacts.value.some((c) => c.userId === selectedId.value)) selectedId.value = null
-    if (!selectedId.value && contacts.value.length) selectedId.value = contacts.value[0].userId
+    if (!selectedId.value && shown.value.length) selectedId.value = shown.value[0].userId
   } catch {
     /* 拦截器已提示 */
   } finally {
     loading.value = false
+  }
+}
+
+async function createGroup() {
+  try {
+    const { value } = await ElMessageBox.prompt('分组名称会出现在左侧，可一键发起会议或语音', '新建分组', {
+      inputPlaceholder: '例如 项目组',
+      inputPattern: /\S{1,16}/,
+      inputErrorMessage: '请填写 1–16 个字',
+      confirmButtonText: '创建',
+      cancelButtonText: '取消',
+    })
+    const name = value.trim()
+    if (groups.value.some((g) => g.name === name)) {
+      ElMessage.warning('已有同名分组')
+      return
+    }
+    const created: ContactGroup = { id: `g${Date.now()}`, name, userIds: [] }
+    groups.value = [...groups.value, created]
+    persistGroups()
+    activeGroupId.value = created.id
+  } catch {
+    /* 取消 */
+  }
+}
+
+async function removeGroup(g: ContactGroup) {
+  try {
+    await ElMessageBox.confirm(`删除分组「${g.name}」？好友本身还在通讯录里。`, '删除分组', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  groups.value = groups.value.filter((item) => item.id !== g.id)
+  if (activeGroupId.value === g.id) activeGroupId.value = null
+  persistGroups()
+}
+
+function toggleMember(groupId: string, userId: number) {
+  groups.value = groups.value.map((g) => {
+    if (g.id !== groupId) return g
+    const has = g.userIds.includes(userId)
+    return { ...g, userIds: has ? g.userIds.filter((id) => id !== userId) : [...g.userIds, userId] }
+  })
+  persistGroups()
+}
+
+async function startGroup(kind: LaunchKind) {
+  const g = activeGroup.value
+  if (!g || starting.value) return
+  const ids = g.userIds.filter((id) => contacts.value.some((c) => c.userId === id))
+  if (!ids.length) {
+    ElMessage.warning('这个分组还没有好友')
+    return
+  }
+  starting.value = true
+  try {
+    await startQuickMeeting(router, {
+      launchKind: kind,
+      inviteUserIds: ids,
+      title: kind === 'voice' ? `${g.name} 语音` : `${g.name} 会议`,
+    })
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    starting.value = false
   }
 }
 
@@ -310,11 +493,17 @@ onMounted(load)
 .ct-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 16px 24px 24px; gap: 16px; }
 .ct-topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .ct-title { display: flex; align-items: center; gap: 8px; }
-.ct-title-text { font-size: 18px; font-weight: 600; color: var(--text-primary); }
+.ct-title-text { font-size: 18px; font-weight: 600; line-height: 1; color: var(--text-primary); }
 .ct-count {
-  min-width: 22px; height: 20px; padding: 0 7px; line-height: 20px; text-align: center;
-  border-radius: var(--radius-pill); background: var(--bg-hover); font-size: 12px; color: var(--text-tertiary);
+  display: inline-flex; align-items: center; gap: 2px;
+  height: 22px; margin-top: 1px; padding: 0 8px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  line-height: 1;
 }
+.ct-count b { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct-count span { font-size: 12px; font-weight: 500; }
 .ct-toolbar { display: flex; align-items: center; gap: 10px; }
 .ct-search-wrap { position: relative; }
 .ct-search-ic { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 14px; }
@@ -370,7 +559,22 @@ onMounted(load)
 .ct-detail-name { font-size: 20px; font-weight: 600; color: var(--text-primary); word-break: break-all; }
 .ct-detail-user { margin-top: 4px; font-size: 13px; color: var(--text-muted); }
 .ct-fields { margin: 8px 0 0; }
-.ct-field { display: grid; grid-template-columns: 88px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border-soft); }
+.ct-groups { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 4px 8px; position: sticky; top: 0; z-index: 1; background: var(--bg-card); }
+.ct-group {
+  height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border-color);
+  background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer;
+}
+.ct-group.on { background: var(--primary-soft); color: var(--primary-text); border-color: transparent; }
+.ct-group-add { width: 28px; padding: 0; }
+.ct-group-actions { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px; flex-wrap: wrap; }
+.ct-book { display: flex; min-width: 0; }
+.ct-sections { flex: 1; min-width: 0; }
+.ct-letter { padding: 8px 10px 2px; font-size: 12px; font-weight: 700; color: var(--text-muted); }
+.ct-index { display: flex; flex-direction: column; align-items: center; position: sticky; top: 44px; align-self: flex-start; padding-top: 4px; }
+.ct-index button { border: 0; background: transparent; color: var(--primary-text); font-size: 10px; line-height: 1.35; cursor: pointer; padding: 0 2px; }
+.ct-group-picks { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.ct-pick { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; }
+.ct-field { display: grid; grid-template-columns: 108px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border-soft); }
 .ct-field dt { font-size: 13px; color: var(--text-muted); }
 .ct-field dd { margin: 0; font-size: 13.5px; color: var(--text-primary); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; word-break: break-all; }
 .ct-tip { font-size: 12px; color: var(--primary-text); background: var(--primary-soft); padding: 1px 8px; border-radius: 999px; }

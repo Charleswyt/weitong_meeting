@@ -12,10 +12,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 from service import App, Problem
-from speech import DEFAULT_TERMS, align
+from speech import DEFAULT_TERMS, align, is_backchannel
 from vault import CloudCapture, watermarked
 from server import wait_export
-from live_speech import LiveSpeech
+import struct
+
+from live_speech import LiveSpeech, utterances
 from cryptography.exceptions import InvalidTag
 
 
@@ -99,6 +101,11 @@ class Features(unittest.TestCase):
             ),
             "Ka 卫星通信，边云协同 / LoRA微调 昇腾芯片 DCU 水电站 船舶 CCPD",
         )
+        self.assertTrue(is_backchannel("是的"))
+        self.assertTrue(is_backchannel("嗯，是的。是的"))
+        self.assertTrue(is_backchannel("对对对"))
+        self.assertFalse(is_backchannel("是的，会议推迟到三点"))
+        self.assertFalse(is_backchannel("好看"))
         self.app.save_terms(self.host, {"terms": "标准词,别名\n雷达,雷达儿|蕾达"})
         self.assertEqual(self.app.state(self.host)["terms"]["雷达"], ["雷达儿", "蕾达"])
         with self.app.db() as c:
@@ -403,6 +410,34 @@ class Features(unittest.TestCase):
         self.app.bind(self.guest, None)
         self.assertFalse(self.app.state(self.guest)["voiceBound"])
         self.assertFalse(self.app.state(self.invited)["captions"])
+
+
+class UtteranceCuts(unittest.TestCase):
+    def frame(self, level):
+        sample = int(max(-1, min(1, level)) * 32767)
+        return struct.pack("<1600h", *([sample] * 1600))
+
+    def read(self, chunks):
+        pending = list(chunks)
+
+        class Src:
+            def read(self, _n):
+                return pending.pop(0) if pending else b""
+
+        return list(utterances(Src()))
+
+    def test_emits_each_second_while_still_talking(self):
+        pieces = self.read([self.frame(0)] * 4 + [self.frame(0.05)] * 20)
+        self.assertEqual(len(pieces), 2)
+        self.assertTrue(all(len(pcm) == 1600 * 10 for _, pcm in pieces))
+
+    def test_closes_after_a_short_pause(self):
+        pieces = self.read([self.frame(0.05)] * 4 + [self.frame(0)] * 3)
+        self.assertEqual(len(pieces), 1)
+        self.assertEqual(len(pieces[0][1]), 1600 * 7)
+
+    def test_drops_a_short_blip(self):
+        self.assertEqual(self.read([self.frame(0.05)] * 2 + [self.frame(0)] * 3), [])
 
 
 if __name__ == "__main__":

@@ -49,7 +49,9 @@
       <template v-if="activeTab === 'meeting'">
         <section class="settings-section">
           <div class="section-head">
-            <h3 class="section-title"><i class="section-title-icon ri-vidicon-line" />视频</h3>
+            <h3 class="section-title">
+              <i class="section-title-icon ri-vidicon-line" />视频
+            </h3>
             <button
               type="button"
               class="preview-toggle-btn"
@@ -139,9 +141,9 @@
 
               <div class="setting-row">
                 <div class="setting-left">
-                  <span class="setting-label">浏览器视频上行上限</span>
+                  <span class="setting-label">浏览器视频发送上限</span>
                   <span class="setting-desc"
-                    >摄像头和共享屏幕默认根据上行网络自动调整码率。重新开启视频后生效。</span
+                    >摄像头和共享屏幕默认根据发送网络自动调整码率。重新开启视频后生效。</span
                   >
                 </div>
                 <div class="setting-right">
@@ -326,12 +328,16 @@
         </section>
 
         <section class="settings-section">
-          <h3 class="section-title"><i class="section-title-icon ri-broadcast-line" />视频传输</h3>
+          <h3 class="section-title">
+            <i class="section-title-icon ri-broadcast-line" />视频传输
+          </h3>
           <VideoDeliverySettings />
         </section>
 
         <section class="settings-section">
-          <h3 class="section-title"><i class="section-title-icon ri-volume-up-line" />音频</h3>
+          <h3 class="section-title">
+            <i class="section-title-icon ri-volume-up-line" />音频
+          </h3>
 
           <div class="setting-row">
             <div class="setting-left">
@@ -494,7 +500,9 @@
       <!-- ═══ Tab 2: 辅助功能（录制 / 转录翻译术语库） ═══ -->
       <template v-else-if="activeTab === 'assist'">
         <section class="settings-section">
-          <h3 class="section-title"><i class="section-title-icon ri-record-circle-line" />录制</h3>
+          <h3 class="section-title">
+            <i class="section-title-icon ri-record-circle-line" />录制
+          </h3>
 
           <div class="setting-row">
             <div class="setting-left">
@@ -578,7 +586,9 @@
         </section>
 
         <section class="settings-section">
-          <h3 class="section-title"><i class="section-title-icon ri-translate-2" />转录翻译术语库</h3>
+          <h3 class="section-title">
+            <i class="section-title-icon ri-translate-2" />转录翻译术语库
+          </h3>
           <GlossarySettings />
         </section>
       </template>
@@ -587,7 +597,9 @@
       <template v-else>
         <!-- 账号信息：原型这两行是矢量图层，头像/登录名是我方已有能力 -->
         <section class="settings-section">
-          <h3 class="section-title"><i class="section-title-icon ri-user-3-line" />账号信息</h3>
+          <h3 class="section-title">
+            <i class="section-title-icon ri-user-3-line" />账号信息
+          </h3>
           <div class="setting-row">
             <div class="setting-left">
               <span class="setting-label">头像</span>
@@ -653,22 +665,24 @@
             <div class="setting-right login-audit-right">
               <span class="audit-chip">
                 <i class="ri-time-line" />
-                <span>{{ loginAudit.time || '—' }}</span>
+                <span>{{ loginAudit.time || "—" }}</span>
               </span>
               <span class="audit-chip">
                 <i class="ri-global-line" />
-                <span>{{ loginAudit.ip || '—' }}</span>
+                <span>{{ loginAudit.ip || "—" }}</span>
               </span>
               <span class="audit-chip is-loc">
                 <i class="ri-map-pin-2-line" />
-                <span>{{ loginAudit.location || '—' }}</span>
+                <span>{{ loginAudit.location || "—" }}</span>
               </span>
             </div>
           </div>
         </section>
 
         <section class="settings-section">
-          <h3 class="section-title"><i class="section-title-icon ri-wifi-line" />网络检测</h3>
+          <h3 class="section-title">
+            <i class="section-title-icon ri-wifi-line" />网络检测
+          </h3>
 
           <div class="setting-row">
             <div class="setting-left">
@@ -715,14 +729,18 @@
               </div>
             </div>
             <p class="net-note">
-              上下行测本机到当前系统的真实收发包；「会议链路延迟」是系统到会议平台的往返
+              上接收测本机到当前系统的真实收发包；「会议链路延迟」是系统到会议平台的往返
             </p>
           </template>
         </section>
 
+        <HelpFeedback />
+
         <!-- 关于：只放"我这是什么版本、每版改了什么"。 -->
         <section class="settings-section">
-          <h3 class="section-title"><i class="section-title-icon ri-information-line" />关于</h3>
+          <h3 class="section-title">
+            <i class="section-title-icon ri-information-line" />关于
+          </h3>
           <div class="setting-row">
             <div class="setting-left">
               <span class="setting-label">版本信息</span>
@@ -792,6 +810,7 @@ import {
 } from "@/utils/faceRoi";
 import { useFaceEnhancement } from "@/composables/useFaceEnhancement";
 import VersionDialog from "@/components/dialogs/VersionDialog.vue";
+import HelpFeedback from "@/components/settings/HelpFeedback.vue";
 import { currentRelease } from "@/data/changelog";
 import { businessDayKey } from "@/utils/time";
 
@@ -839,10 +858,7 @@ const avatarChar = computed(() =>
   (userStore.userInfo?.displayName || "用").charAt(0),
 );
 
-import {
-  resolveLoginAudit,
-  type LoginAuditDisplay,
-} from "@/utils/loginAudit";
+import { resolveLoginAudit, type LoginAuditDisplay } from "@/utils/loginAudit";
 
 const displayName = ref("");
 const displayNameBusy = ref(false);

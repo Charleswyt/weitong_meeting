@@ -94,7 +94,7 @@ const DIRECT_SUMMARY = '直传（没有额外压缩）'
 const PENDING_TEXT = '统计中'
 
 /**
- * 速率文本：kbps 入，可空（成员栏那两格的上行本来就测不到，类型是 number|null）。
+ * 速率文本：kbps 入，可空（成员栏那两格的发送本来就测不到，类型是 number|null）。
  * 按量级切换单位（照三方会议页的 `formatTransportRate`），换算用 SI ÷1000。
  * 非正数与 NaN 一律 —，不写 0 冒充测到过。
  * **这是全仓唯一的 kbps→Mbps 换算处**，别在组件里再除一次
@@ -123,7 +123,7 @@ export function fpsText(value: number | null | undefined): string {
 
 /**
  * 紧凑写法：**只去掉单位前的空格，不重算**（换算仍只有 rateText 一处）。
- * 原型对两种排布要求不同 —— 顶部缩略条是带标签的「总上行速率 / 1.25 Mbps」（有空格，
+ * 原型对两种排布要求不同 —— 顶部缩略条是带标签的「总发送速率 / 1.25 Mbps」（有空格，
  * 与三方 `formatTransportRate` 同形），宫格与成员面板是「↑1.25Mbps ↓3.82Mbps」（无空格）。
  * 见 `views/meeting/InMeetingView.vue` 宫格那一行的注释。
  */
@@ -148,8 +148,8 @@ function savingPercentFromRatio(ratio: number): number {
 
 // 分母量在哪条腿，只用来说清"这两个数各量在哪"，不做任何解释 —— 免得替用户下结论。
 // 它是全仓唯一一处这句话，悬浮条与侧栏都照抄，别在模板里再写一遍。
-const BASIS_INGRESS_TEXT = '两个数都量在发布这一侧：本机编码器输出与出站实测，差值里含上行链路损耗与采样抖动，不是压缩收益'
-const BASIS_EGRESS_TEXT = '两个数分别量在两侧：对方上行与本机下行，差值里含网络损耗'
+const BASIS_INGRESS_TEXT = '两个数都量在发布这一侧：本机编码器输出与出站实测，差值里含发送链路损耗与采样抖动，不是压缩收益'
+const BASIS_EGRESS_TEXT = '两个数分别量在两侧：对方发送与本机接收，差值里含网络损耗'
 
 /**
  * @param sourceKbps 该路的**编码码率**（本端=自己 getStats 实测，远端=后端给的 sourceBitrateKbps）

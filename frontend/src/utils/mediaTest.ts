@@ -125,7 +125,7 @@ export async function playMelodyToSink(
 
     // G 大调：G4 A4 B4 C5 D5 E5 F#5 G5；低八度作铺底
     const melodyHz = [392.0, 440.0, 493.88, 523.25, 587.33, 659.25, 739.99, 783.99]
-    // 小节：上行回落 + 小跳进，节奏有呼吸感
+    // 小节：发送回落 + 小跳进，节奏有呼吸感
     const melody: { deg: number; beat: number; len: number }[] = [
       { deg: 0, beat: 0, len: 0.7 },
       { deg: 2, beat: 0.7, len: 0.55 },
@@ -357,7 +357,7 @@ async function measureUpstreamRtt(headers: Record<string, string>): Promise<numb
   }
 }
 
-// measureNetwork：真实收发包计速 + 本端 RTT + 三方上行 RTT。热身一轮丢弃，总时长约 1.5s。
+// measureNetwork：真实收发包计速 + 本端 RTT + 三方发送 RTT。热身一轮丢弃，总时长约 1.5s。
 export async function measureNetwork(
   url = '/api/v1/dicts/meeting_status',
   onProgress?: (elapsedMs: number) => void,

@@ -453,25 +453,21 @@
     </div>
   </el-drawer>
 
-  <!-- 会中实时字幕浮层 -->
-  <aside v-if="inMeeting && state?.transcription.enabled" class="live-captions" aria-live="polite">
-    <template v-if="captions.length">
-      <div v-for="s in ordered.slice(0, 2).reverse()" :key="s.id" class="lc-line">
-        <span class="lc-speaker">{{ s.speaker }}</span>
-        <div class="lc-content">
-          <p class="lc-origin">{{ s.text }}</p>
-          <p v-if="target && target !== s.lang && translations[s.id]" class="lc-trans">
-            {{ translations[s.id] }}
-          </p>
-        </div>
+  <!-- 会中实时字幕：只在刚出字时浮出，停几秒就收起，不占着画面下沿 -->
+  <aside v-if="showLiveCaptions" class="live-captions" aria-live="polite">
+    <div
+      v-for="(s, i) in shownLines"
+      :key="s.id"
+      class="lc-line"
+      :class="{ 'is-latest': i === shownLines.length - 1 }"
+    >
+      <span class="lc-speaker">{{ s.speaker }}</span>
+      <div class="lc-content">
+        <p class="lc-origin">{{ s.text }}</p>
+        <p v-if="target && target !== s.lang && translations[s.id]" class="lc-trans">
+          {{ translations[s.id] }}
+        </p>
       </div>
-    </template>
-    <div v-else class="lc-waiting">
-      <i class="ri-mic-2-line" />
-      <span>转录与翻译已开启，正在等待发言…</span>
-    </div>
-    <div v-if="error" class="lc-error" role="alert">
-      <i class="ri-error-warning-line" /> {{ error }}
     </div>
   </aside>
 
@@ -567,6 +563,43 @@ const admissionError = ref('')
 const consentError = ref('')
 
 const ordered = computed(() => [...captions.value].sort((a, b) => b.at - a.at || b.id - a.id))
+const liveLines = computed(() => ordered.value.slice(0, 2).reverse())
+const captionVisible = ref(false)
+let captionHideTimer = 0
+let captionPrimed = false
+
+function isFillerCaption(text: string) {
+  let bare = (text || '').replace(/[\s，。！？、,.!?~～…·；;：:“”‘’"'（）()【】[\]\-—]+/g, '')
+  if (!bare) return true
+  let guard = 0
+  while (bare && guard < 8) {
+    const next = bare.replace(/^(?:是的|是啊|好的|对的|嗯+|啊+|呃+|哦+|噢+|对|好)/, '')
+    if (next === bare) return false
+    bare = next
+    guard++
+  }
+  return bare.length === 0
+}
+
+const shownLines = computed(() => liveLines.value.filter((s) => !isFillerCaption(s.text || '')))
+const showLiveCaptions = computed(() =>
+  !!(props.inMeeting && state.value?.transcription.enabled && captionVisible.value && shownLines.value.length),
+)
+
+function pokeCaptions(lines: Line[]) {
+  if (!lines.some((s) => !isFillerCaption(s.text || ''))) return
+  captionVisible.value = true
+  window.clearTimeout(captionHideTimer)
+  captionHideTimer = window.setTimeout(() => {
+    captionVisible.value = false
+  }, 5000)
+}
+
+function resetCaptionOverlay() {
+  captionPrimed = false
+  captionVisible.value = false
+  window.clearTimeout(captionHideTimer)
+}
 const termCount = computed(() => Object.keys(state.value?.terms || {}).length)
 const minutesBody = computed(() => state.value?.minutes?.body || '')
 const followups = computed(() => extractFollowups(minutesBody.value))
@@ -754,9 +787,14 @@ async function refresh() {
     }
     const fresh = next.captions.filter((s) => s.id > seen)
     if (fresh.length) {
-      captions.value.push(...fresh)
+      const useful = fresh.filter((s) => !isFillerCaption(s.text || ''))
+      if (useful.length) {
+        captions.value.push(...useful)
+        if (captionPrimed) pokeCaptions(useful)
+      }
       seen = fresh[fresh.length - 1]!.id
     }
+    captionPrimed = true
     error.value = ''
     if (next.live && waiting) admissionError.value = ''
     if (next.live && !permissionJob.value && waiting) {
@@ -833,24 +871,26 @@ async function toggleSpeech() {
   }
 }
 
+const translationSkipped = new Set<number>()
+
 async function translate() {
   if (translating || !target.value || !state.value?.transcription.enabled || !props.inMeeting) return
-  translating = true
   const lang = target.value
+  const line = ordered.value.find((s) => s.lang && !translations.value[s.id] && !translationSkipped.has(s.id))
+  if (!line) return
+  translating = true
   const v = version
   try {
-    for (const s of ordered.value.slice(0, 3)) {
-      if (!alive || lang !== target.value || v !== version || !state.value?.transcription.enabled) break
-      if (translations.value[s.id] || !s.lang) continue
-      const t =
-        s.lang === lang ? s.text : (await (await api('translations/' + s.id + '?lang=' + lang)).json()).text
-      if (lang === target.value && v === version) translations.value[s.id] = t
-    }
+    const t =
+      line.lang === lang ? line.text : (await (await api('translations/' + line.id + '?lang=' + lang)).json()).text
+    if (lang === target.value && v === version) translations.value[line.id] = t
   } catch (e) {
+    translationSkipped.add(line.id)
     report(e)
   } finally {
     translating = false
   }
+  if (alive && lang === target.value) void translate()
 }
 
 watch(target, () => {
@@ -894,9 +934,11 @@ watch(
     version++
     pendingControl = null
     seen = 0
+    resetCaptionOverlay()
     state.value = null
     captions.value = []
     translations.value = {}
+    translationSkipped.clear()
     void refresh()
   },
 )
@@ -1126,14 +1168,25 @@ async function localFile(e: Event, open: boolean) {
 }
 
 let pollTick = 0
+let refreshInflight = false
 const timer = setInterval(() => {
-  if (leaving || !alive) return
+  if (leaving || !alive || refreshInflight) return
   if (!props.modelValue && !props.inMeeting) return
-  const hot = props.modelValue || !!state.value?.transcription.enabled
+  const live = !!(props.inMeeting && state.value?.transcription.enabled)
+  const hot = props.modelValue || live
   pollTick++
-  if (!hot && state.value && pollTick % 4 !== 0) return
-  void refresh()
-}, 1800)
+  if (live) {
+    /* 字幕开着时 0.4 秒取一次，避免结果已经出来还在队列里干等 */
+  } else if (!hot && state.value && pollTick % 16 !== 0) {
+    return
+  } else if (hot && !live && pollTick % 4 !== 0) {
+    return
+  }
+  refreshInflight = true
+  void refresh().finally(() => {
+    refreshInflight = false
+  })
+}, 400)
 
 onBeforeUnmount(() => {
   waiting?.(false)
@@ -1142,6 +1195,7 @@ onBeforeUnmount(() => {
   version++
   halt()
   clearPreview()
+  resetCaptionOverlay()
   clearInterval(timer)
 })
 </script>
@@ -2136,61 +2190,85 @@ onBeforeUnmount(() => {
 /* ── Live Captions Overlay ── */
 .live-captions {
   position: fixed;
-  z-index: 15;
+  z-index: 12;
   left: 50%;
-  bottom: calc(84px + env(safe-area-inset-bottom));
+  /* 底栏约 72px，画面下沿的分辨率条再占约 56px，字幕停在这两者之上 */
+  bottom: calc(148px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  max-width: min(44rem, 92vw);
-  min-width: 240px;
+  max-width: min(34rem, 72vw);
   width: max-content;
-  padding: 10px 16px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.86);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-  color: #f8fafc;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(8, 12, 24, 0.62);
+  border: 0;
+  box-shadow: none;
+  color: #fff;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
 }
 .lc-line {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
+  justify-content: center;
   gap: 8px;
-  line-height: 1.5;
+  line-height: 1.45;
+  text-align: center;
+}
+.lc-line.is-latest .lc-origin::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #4ade80;
+  vertical-align: 1px;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.2);
+  animation: lc-live 1.1s ease-in-out infinite;
+}
+@keyframes lc-live {
+  50% { opacity: 0.35; }
 }
 .lc-speaker {
   flex-shrink: 0;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: rgba(59, 130, 246, 0.28);
-  color: #bfdbfe;
+  color: #93c5fd;
   font-size: 12px;
   font-weight: 600;
-  margin-top: 2px;
 }
 .lc-content {
   min-width: 0;
 }
 .lc-origin {
   margin: 0;
-  font-size: 14px;
-  color: #f8fafc;
+  font-size: 15px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  color: #fff;
 }
 .lc-trans {
-  margin: 2px 0 0;
+  margin: 1px 0 0;
   font-size: 13px;
-  color: #93c5fd;
+  font-weight: 450;
+  color: #dbeafe;
 }
 .lc-waiting {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  gap: 6px;
   font-size: 13px;
-  color: #cbd5e1;
+  color: rgba(255, 255, 255, 0.82);
+}
+@media (max-width: 767px) {
+  .live-captions {
+    bottom: calc(168px + env(safe-area-inset-bottom));
+    max-width: 88vw;
+    padding: 7px 12px;
+  }
+  .lc-origin { font-size: 14px; }
 }
 .lc-error {
   display: flex;

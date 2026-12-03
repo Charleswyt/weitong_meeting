@@ -94,7 +94,7 @@ export interface PublishOptions {
   mediaLabel?: string
   onState?: (state: RTCPeerConnectionState) => void
   /**
-   * 上行实测码率（kbps，SI）、编码器目标码率（kbps，取不到为 0）与实测帧率（取不到为 0）。
+   * 发送实测码率（kbps，SI）、编码器目标码率（kbps，取不到为 0）与实测帧率（取不到为 0）。
    * 三方无码率端点，只能本地 getStats 采样。帧率取 outbound-rtp 的 `framesPerSecond`
    * （三方同源取法），要随码率一起上报给三方当"压缩前"那一组量。
    */
@@ -105,7 +105,7 @@ export interface PublishOptions {
   captureTrack?: () => MediaStreamTrack | undefined
   physicalFrames?: () => number | null | undefined
   onVideoSample?: (sample: BrowserVideoSample | null) => void
-  /** 上行累计发送字节（getStats bytesSent 累计值）。 */
+  /** 发送累计发送字节（getStats bytesSent 累计值）。 */
   onBytes?: (bytes: number) => void
 }
 
@@ -307,7 +307,7 @@ export function useWhipPublish(getMeetingId: () => number) {
     conn.addEventListener('connectionstatechange', () => {
       opts.onState?.(conn.connectionState)
     })
-    // 上行码率/字节只能本地测：累计 outbound-rtp 的字节增量 / 时间差（≥250ms 基线）。
+    // 发送码率/字节只能本地测：累计 outbound-rtp 的字节增量 / 时间差（≥250ms 基线）。
     if (opts.onRate || opts.onBytes || opts.onVideoSample) {
       if (videoTrack && opts.onVideoSample) frameMeter = observeDecodedTrack(opts.captureTrack?.() ?? videoTrack)
       const sampleVideo = videoSampler()

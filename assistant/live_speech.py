@@ -9,6 +9,13 @@ import time
 import numpy as np
 
 
+# 100 ms 一帧。连续说话每 1 秒先出一段，停顿 300 ms 就收束，不再等整句结束。
+PARTIAL_FRAMES = 10
+QUIET_FRAMES = 3
+MIN_SPOKEN = 3
+MAX_FRAMES = 16
+
+
 def utterances(source):
     frames = []
     spoken = quiet = 0
@@ -16,7 +23,7 @@ def utterances(source):
     while True:
         data = source.read(3200)  # 100 ms, 16 kHz PCM16 mono
         if not data:
-            if spoken >= 3:
+            if spoken >= MIN_SPOKEN and frames:
                 yield started, np.concatenate(frames)
             return
         frame = np.frombuffer(data[: len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768
@@ -30,9 +37,13 @@ def utterances(source):
         frames.append(frame)
         spoken += int(audible)
         quiet = 0 if audible else quiet + 1
-        if len(frames) >= 60 or quiet >= 6:
-            if spoken >= 3:
-                yield started, np.concatenate(frames)
+        phrase_done = quiet >= QUIET_FRAMES or len(frames) >= MAX_FRAMES
+        slice_ready = audible and len(frames) >= PARTIAL_FRAMES
+        if spoken >= MIN_SPOKEN and (phrase_done or slice_ready):
+            yield started, np.concatenate(frames)
+            frames = []
+            spoken = quiet = 0
+        elif phrase_done:
             frames = []
             spoken = quiet = 0
 
@@ -89,6 +100,10 @@ class LiveSpeech:
                 "tcp",
                 self.media.socket_timeout,
                 "8000000",
+                "-fflags",
+                "nobuffer",
+                "-flags",
+                "low_delay",
                 "-analyzeduration",
                 "200000",
                 "-probesize",

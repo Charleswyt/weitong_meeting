@@ -1,5 +1,6 @@
 import type { Router } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { inviteContacts } from '@/api/contact'
 import { quickStartMeeting } from '@/api/meeting'
 import { useMediaSettings } from '@/composables/useMediaSettings'
 import { useMeetingStore } from '@/store/meeting'
@@ -44,7 +45,7 @@ function defaultTitle(kind: LaunchKind): string {
 // 先拿到会议号再跳转，这样刷新过渡页只会再次进入这一场，不会另开一场。
 export async function startQuickMeeting(
   router: Router,
-  opts: { launchKind?: LaunchKind } = {},
+  opts: { launchKind?: LaunchKind; inviteUserIds?: number[]; title?: string } = {},
 ): Promise<boolean> {
   if (!(await guardSingleActiveMeeting(router))) return false
   const launchKind = opts.launchKind || 'quick'
@@ -60,7 +61,7 @@ export async function startQuickMeeting(
     /* 读不到偏好就按默认开云端录制，不拦住开会 */
   }
   const created = await quickStartMeeting({
-    title: defaultTitle(launchKind),
+    title: opts.title?.trim() || defaultTitle(launchKind),
     cloudRecord,
     launchKind,
   })
@@ -68,6 +69,16 @@ export async function startQuickMeeting(
   if (!no) {
     ElMessage.error('这场会还没准备好，暂时无法入会')
     return false
+  }
+  const inviteIds = (opts.inviteUserIds || []).filter((id) => id > 0)
+  if (created.data?.id && inviteIds.length) {
+    try {
+      const invited = await inviteContacts(created.data.id, inviteIds)
+      const n = invited.data?.invited ?? 0
+      if (n > 0) ElMessage.success(`已邀请 ${n} 位好友`)
+    } catch {
+      ElMessage.warning('会议已创建，分组邀请没有发出')
+    }
   }
   // 刚建好的会，过渡页不再做一次「能不能加入」的预检：三方有时还没进入可入会态，
   // 预检会把人挡在门外。进入本身会等待主持人。刷新页面不会带着这个标记，该预检还是预检。

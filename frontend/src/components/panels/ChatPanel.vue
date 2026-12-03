@@ -45,7 +45,16 @@
               <span v-if="row.host" class="cp-tag-host">主持人</span>
               <span class="cp-time">{{ row.time }}</span>
             </div>
-            <div v-if="isImageMsg(row.text)" class="cp-bubble cp-bubble-img">
+            <div v-if="fileOf(row.text)" class="cp-bubble cp-file">
+              <i class="ri-attachment-2" />
+              <a :href="assetUrl(fileOf(row.text)!.url)" :download="fileOf(row.text)!.name">{{ fileOf(row.text)!.name }}</a>
+              <span>{{ fileOf(row.text)!.sizeLabel }}</span>
+            </div>
+            <div v-else-if="voiceOf(row.text)" class="cp-bubble cp-voice">
+              <audio :src="assetUrl(voiceOf(row.text)!.url)" controls preload="none" />
+              <span>{{ voiceOf(row.text)!.label }}</span>
+            </div>
+            <div v-else-if="isImageMsg(row.text)" class="cp-bubble cp-bubble-img">
               <span v-if="brokenImages.has(row.key)" class="cp-img-broken">
                 <i class="ri-image-line" />图片已过期或无法加载
               </span>
@@ -60,7 +69,12 @@
                 @click="previewImg = extractImageSrc(row.text)"
               />
             </div>
-            <div v-else class="cp-bubble">{{ row.text }}</div>
+            <div v-else class="cp-bubble">
+              <template v-for="(part, pi) in mentionParts(row.text)" :key="pi">
+                <span v-if="part.mention" class="cp-at">{{ part.text }}</span>
+                <template v-else>{{ part.text }}</template>
+              </template>
+            </div>
           </div>
         </template>
       </li>
@@ -69,6 +83,7 @@
 
     <div class="cp-input">
       <textarea
+        ref="draftRef"
         v-model="draft"
         class="cp-textarea"
         rows="2"
@@ -83,6 +98,21 @@
         hidden
         @change="onPickImage"
       />
+      <input
+        ref="fileInputRef"
+        type="file"
+        accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.csv,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
+        hidden
+        @change="onPickFile"
+      />
+      <div v-if="emojiOpen" class="cp-pop">
+        <button v-for="emoji in chatEmojis" :key="emoji" type="button" @click="insertAtCursor(emoji)">{{ emoji }}</button>
+      </div>
+      <div v-else-if="mentionOpen" class="cp-pop cp-mention-list">
+        <button type="button" @click="insertMention('所有人')">所有人</button>
+        <button v-for="p in mentionTargets" :key="p.id" type="button" @click="insertMention(p.name)">{{ p.name }}</button>
+        <p v-if="!mentionTargets.length" class="cp-mention-empty">还没有其他参会人，可以 @所有人</p>
+      </div>
       <div class="cp-tools">
         <button
           type="button"
@@ -91,14 +121,29 @@
           :disabled="uploading"
           @click="imgInputRef?.click()"
         ><i :class="uploading ? 'ri-loader-4-line cp-spin' : 'ri-image-add-line'" /></button>
-        <span
-          v-for="t in tools"
-          :key="t.icon"
-          class="cp-tool"
-          :title="t.title"
-          @click="$emit('not-wired', t.label)"
-        ><i :class="t.icon" /></span>
-        <button class="cp-send" :disabled="!draft.trim()" @click="$emit('send')">发送</button>
+        <button type="button" class="cp-tool cp-tool-btn" :class="{ on: emojiOpen }" title="表情" @click="toggleEmoji">
+          <i class="ri-emotion-happy-line" />
+        </button>
+        <button type="button" class="cp-tool cp-tool-btn" :class="{ on: mentionOpen }" title="在消息里写上一位参会人" @click="toggleMention">
+          <i class="ri-at-line" />
+        </button>
+        <button
+          type="button"
+          class="cp-tool cp-tool-btn"
+          title="发送附件"
+          :disabled="uploading || recording"
+          @click="fileInputRef?.click()"
+        ><i class="ri-attachment-2" /></button>
+        <button
+          type="button"
+          class="cp-tool cp-tool-btn"
+          :class="{ on: recording }"
+          :title="recording ? '停止并发送语音' : '录一段语音'"
+          :disabled="uploading"
+          @click="toggleVoice"
+        ><i class="ri-mic-line" /></button>
+        <span v-if="recording" class="cp-rec">{{ recLabel }}</span>
+        <button class="cp-send" :disabled="!draft.trim() || recording" @click="$emit('send')">发送</button>
       </div>
     </div>
 
@@ -114,13 +159,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import type { ChatLine } from '@/composables/useWebSocket'
 import type { ParticipantVo } from '@/api/meeting'
 import { avatarSrcFor, markAvatarBroken } from '@/utils/avatarImage'
 import { businessClock } from '@/utils/time'
 import { assetUrl } from '@/utils/request'
-import { uploadChatImage } from '@/api/chat'
+import { uploadChatFile, uploadChatImage } from '@/api/chat'
+import { ApiError } from '@/utils/request'
 
 const props = defineProps<{
   messages: ChatLine[]
@@ -135,16 +181,20 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'send'): void
   (e: 'send-image', payload: string): void
+  (e: 'send-file', payload: string): void
   (e: 'image-error', msg: string): void
-  (e: 'not-wired', label: string): void
 }>()
 
 const draft = defineModel<string>('draft', { default: '' })
 const imgInputRef = ref<HTMLInputElement | null>(null)
+const fileInputRef = ref<HTMLInputElement | null>(null)
 const previewImg = ref('')
 
 const IMG_PREFIX = '[WT_IMG]'
 const IMG_PATH_PREFIX = '/api/v1/chat/images/'
+const FILE_PREFIX = '[WT_FILE]'
+const VOICE_PREFIX = '[WT_VOICE]'
+const FILE_URL = /^\/api\/v1\/chat\/files\/\d+$/
 function isImageMsg(text: string): boolean {
   if (typeof text !== 'string' || !text.startsWith(IMG_PREFIX)) return false
   const body = text.slice(IMG_PREFIX.length)
@@ -247,11 +297,180 @@ function onDragOver(e: DragEvent) {
 }
 async function onDrop(e: DragEvent) {
   dragOver.value = false
-  const file = firstImageFile(e.dataTransfer)
+  const image = firstImageFile(e.dataTransfer)
+  if (image) {
+    e.preventDefault()
+    await handleImageFile(image)
+    return
+  }
+  const file = e.dataTransfer?.files?.[0]
   if (!file) return
   e.preventDefault()
-  await handleImageFile(file)
+  await handleAttachment(file)
 }
+
+function uploadFailText(e: unknown, what: string) {
+  const status = (e as { response?: { status?: number } })?.response?.status
+  if (status === 404) return `${what}接口不存在，当前会议服务还没有这一条`
+  if (e instanceof ApiError && e.message) return e.message
+  return `${what}上传失败，请重试`
+}
+
+function safeFileName(name: string) {
+  const cleaned = name.replace(/[\t\r\n]/g, ' ').trim()
+  return (cleaned || '附件').slice(0, 80)
+}
+
+async function handleAttachment(file: File) {
+  if (uploading.value) return
+  if (file.size > 8 * 1024 * 1024) {
+    emit('image-error', '附件超过 8 MB')
+    return
+  }
+  uploading.value = true
+  try {
+    const res = await uploadChatFile(props.meetingId, file, safeFileName(file.name), 'file')
+    if (!res.data?.url || !FILE_URL.test(res.data.url)) {
+      emit('image-error', '附件上传失败，请重试')
+      return
+    }
+    emit('send-file', `${FILE_PREFIX}${res.data.url}\t${safeFileName(file.name)}\t${file.size}`)
+  } catch (e) {
+    emit('image-error', uploadFailText(e, '附件'))
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function onPickFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) await handleAttachment(file)
+}
+
+function fileOf(text: string): { url: string; name: string; sizeLabel: string } | null {
+  if (!text.startsWith(FILE_PREFIX)) return null
+  const [url, name, size] = text.slice(FILE_PREFIX.length).split('\t')
+  if (!url || !FILE_URL.test(url) || !name) return null
+  const n = Number(size)
+  return { url, name, sizeLabel: Number.isFinite(n) && n > 0 ? formatBytes(n) : '' }
+}
+
+function voiceOf(text: string): { url: string; label: string } | null {
+  if (!text.startsWith(VOICE_PREFIX)) return null
+  const [url, msText] = text.slice(VOICE_PREFIX.length).split('\t')
+  if (!url || !FILE_URL.test(url)) return null
+  const ms = Number(msText)
+  const sec = Number.isFinite(ms) && ms > 0 ? Math.max(1, Math.round(ms / 1000)) : 0
+  const label = sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : (sec ? `${sec} 秒` : '')
+  return { url, label }
+}
+
+function formatBytes(n: number) {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`
+  return `${(n / 1024 / 1024).toFixed(1)} MB`
+}
+
+const recording = ref(false)
+const recSec = ref(0)
+const recLabel = computed(() => `录音 ${recSec.value} 秒，再点一次发送`)
+let recorder: MediaRecorder | null = null
+let recChunks: Blob[] = []
+let recStream: MediaStream | null = null
+let recStarted = 0
+let recTimer = 0
+let sendOnStop = false
+
+function releaseRecorder() {
+  window.clearInterval(recTimer)
+  recTimer = 0
+  recStream?.getTracks().forEach((t) => t.stop())
+  recStream = null
+  recorder = null
+  recChunks = []
+}
+
+async function toggleVoice() {
+  if (recording.value) {
+    sendOnStop = true
+    recording.value = false
+    if (recorder?.state === 'recording') recorder.stop()
+    return
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    emit('image-error', '这个浏览器不能录语音消息')
+    return
+  }
+  let stream: MediaStream
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  } catch {
+    emit('image-error', '没有拿到麦克风，语音发不出去')
+    return
+  }
+  const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+    ? 'audio/webm;codecs=opus'
+    : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '')
+  if (!mime) {
+    stream.getTracks().forEach((t) => t.stop())
+    emit('image-error', '这个浏览器不能录语音消息')
+    return
+  }
+  recChunks = []
+  recStream = stream
+  recStarted = Date.now()
+  recSec.value = 0
+  sendOnStop = false
+  recorder = new MediaRecorder(stream, { mimeType: mime })
+  recorder.ondataavailable = (ev) => {
+    if (ev.data.size) recChunks.push(ev.data)
+  }
+  recorder.onstop = () => { void finishVoice() }
+  recording.value = true
+  recorder.start()
+  recTimer = window.setInterval(() => {
+    recSec.value = Math.max(0, Math.round((Date.now() - recStarted) / 1000))
+    if (recSec.value >= 60 && recorder?.state === 'recording') {
+      sendOnStop = true
+      recording.value = false
+      recorder.stop()
+    }
+  }, 250)
+}
+
+async function finishVoice() {
+  const blob = new Blob(recChunks, { type: recorder?.mimeType || 'audio/webm' })
+  const ms = Date.now() - recStarted
+  const send = sendOnStop
+  releaseRecorder()
+  recording.value = false
+  if (!send || ms < 400 || blob.size < 200) {
+    if (send) emit('image-error', '录音太短')
+    return
+  }
+  uploading.value = true
+  try {
+    const ext = blob.type.includes('mp4') ? 'm4a' : 'webm'
+    const res = await uploadChatFile(props.meetingId, blob, `voice.${ext}`, 'voice')
+    if (!res.data?.url || !FILE_URL.test(res.data.url)) {
+      emit('image-error', '语音上传失败，请重试')
+      return
+    }
+    emit('send-file', `${VOICE_PREFIX}${res.data.url}\t${ms}`)
+  } catch (e) {
+    emit('image-error', uploadFailText(e, '语音'))
+  } finally {
+    uploading.value = false
+  }
+}
+
+onUnmounted(() => {
+  sendOnStop = false
+  if (recorder && recorder.state !== 'inactive') recorder.stop()
+  else releaseRecorder()
+})
 
 type Tab = 'all' | 'host' | 'mine'
 const tabs: Array<{ id: Tab; label: string }> = [
@@ -265,12 +484,65 @@ const keyword = ref('')
 const listRef = ref<HTMLElement | null>(null)
 const searchRef = ref<HTMLTextAreaElement | null>(null)
 
-const tools = [
-  { icon: 'ri-empathize-line', label: '表情', title: '表情暂未接入' },
-  { icon: 'ri-at-line', label: '@提及', title: '@提及暂未接入' },
-  { icon: 'ri-attachment-line', label: '附件', title: '附件暂未接入' },
-  { icon: 'ri-mic-line', label: '语音', title: '语音消息暂未接入' },
-]
+const chatEmojis = ['😀', '😄', '😉', '😂', '👍', '👏', '🙏', '❤️', '🎉', '👋', '✅', '🔥']
+const emojiOpen = ref(false)
+const mentionOpen = ref(false)
+const draftRef = ref<HTMLTextAreaElement | null>(null)
+
+const mentionTargets = computed(() => props.participants.filter((p) => p.name && p.name !== props.myName))
+
+function toggleEmoji() {
+  emojiOpen.value = !emojiOpen.value
+  mentionOpen.value = false
+}
+function toggleMention() {
+  mentionOpen.value = !mentionOpen.value
+  emojiOpen.value = false
+}
+
+function insertAtCursor(text: string) {
+  const el = draftRef.value
+  const cur = draft.value
+  const start = el?.selectionStart ?? cur.length
+  const end = el?.selectionEnd ?? cur.length
+  const next = cur.slice(0, start) + text + cur.slice(end)
+  if (next.length > 1000) return
+  draft.value = next
+  const pos = start + text.length
+  void nextTick(() => {
+    el?.focus()
+    el?.setSelectionRange(pos, pos)
+  })
+}
+
+function insertMention(name: string) {
+  insertAtCursor(`@${name} `)
+  mentionOpen.value = false
+}
+
+function mentionParts(text: string): Array<{ text: string; mention: boolean }> {
+  const names = [...new Set([...props.participants.map((p) => p.name).filter(Boolean), '所有人'])]
+    .sort((a, b) => b.length - a.length)
+  const parts: Array<{ text: string; mention: boolean }> = []
+  let i = 0
+  while (i < text.length) {
+    if (text[i] === '@') {
+      const hit = names.find((n) => text.startsWith(n, i + 1))
+      const end = hit ? i + 1 + hit.length : -1
+      const boundary = end >= 0 ? text[end] : ''
+      if (hit && (boundary === undefined || boundary === '' || /[\s，。！？、,.!?]/.test(boundary))) {
+        parts.push({ text: '@' + hit, mention: true })
+        i = end
+        continue
+      }
+    }
+    const nextAt = text.indexOf('@', i + 1)
+    const end = nextAt === -1 ? text.length : nextAt
+    parts.push({ text: text.slice(i, end), mention: false })
+    i = end
+  }
+  return parts
+}
 
 const hostNames = computed(() => new Set(props.participants.filter((p) => p.isHost).map((p) => p.name)))
 
@@ -424,11 +696,25 @@ watch(searchOpen, async (v) => {
 .cp-row.mine .cp-bubble {
   background: var(--primary); color: #fff; border-radius: 11px 4px 11px 11px;
 }
-.cp-bubble-img {
+.cp-bubble-img,
+.cp-file,
+.cp-voice {
   padding: 4px !important;
   background: var(--bg-card) !important;
+  color: var(--text-primary) !important;
   border: 1px solid var(--border-soft);
 }
+.cp-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px !important;
+}
+.cp-file a { color: var(--primary-text); text-decoration: none; word-break: break-all; }
+.cp-file span, .cp-voice span { font-size: 11px; color: var(--text-muted); }
+.cp-voice { display: flex; flex-direction: column; gap: 4px; padding: 8px !important; }
+.cp-voice audio { width: 180px; height: 32px; }
+.cp-rec { font-size: 12px; color: #b45309; white-space: nowrap; }
 .cp-img-thumb {
   display: block;
   max-width: 196px;
@@ -445,7 +731,8 @@ watch(searchOpen, async (v) => {
   opacity: 1;
   color: var(--text-secondary);
 }
-.cp-tool.cp-tool-btn:hover { color: var(--primary-text); }
+.cp-tool.cp-tool-btn:hover,
+.cp-tool.cp-tool-btn.on { color: var(--primary-text); }
 .cp-tool.cp-tool-btn:disabled { cursor: progress; }
 .cp-spin { display: inline-block; animation: cp-spin 0.9s linear infinite; }
 @keyframes cp-spin { to { transform: rotate(360deg); } }
@@ -489,7 +776,37 @@ watch(searchOpen, async (v) => {
 }
 .cp-empty { font-size: 12px; color: var(--text-muted); text-align: center; padding: 20px 0; }
 
-.cp-input { border-top: 1px solid var(--border-soft); padding: 10px 12px; }
+.cp-input { position: relative; border-top: 1px solid var(--border-soft); padding: 10px 12px; }
+.cp-pop {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% - 6px);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  z-index: 4;
+}
+.cp-pop button {
+  border: 0;
+  background: transparent;
+  min-width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: 18px;
+}
+.cp-pop button:hover { background: var(--bg-hover); }
+.cp-mention-list { flex-direction: column; flex-wrap: nowrap; max-height: 180px; overflow: auto; }
+.cp-mention-list button { width: 100%; text-align: left; font-size: 13px; padding: 0 8px; }
+.cp-mention-empty { margin: 0; padding: 4px 8px; font-size: 12px; color: var(--text-muted); }
+.cp-at { color: var(--primary-text); font-weight: 600; }
 .cp-textarea {
   width: 100%; resize: none; border: 1px solid var(--border-color); border-radius: var(--radius);
   background: var(--bg-input); padding: 8px 10px; font-size: 13px; line-height: 1.5; outline: none;

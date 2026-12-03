@@ -3,11 +3,12 @@
     <canvas
       ref="canvasRef"
       class="ann-canvas"
-      :class="{ interactive: active }"
+      :class="{ interactive: active, laser: active && tool === 'laser' }"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
       @pointercancel="onPointerUp"
+      @pointerleave="onPointerLeave"
     />
 
     <!-- 文本标注浮框 -->
@@ -122,7 +123,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
-type ToolId = 'pen' | 'highlighter' | 'line' | 'rect' | 'arrow' | 'text' | 'eraser'
+type ToolId = 'pen' | 'highlighter' | 'laser' | 'line' | 'rect' | 'arrow' | 'text' | 'eraser'
 
 interface Point {
   x: number
@@ -145,6 +146,7 @@ const emit = defineEmits<{
 
 const TOOLS: Array<{ id: ToolId; label: string; icon: string }> = [
   { id: 'pen', label: '画笔', icon: 'ri-pencil-line' },
+  { id: 'laser', label: '激光笔', icon: 'ri-cursor-fill' },
   { id: 'highlighter', label: '荧光笔', icon: 'ri-mark-pen-line' },
   { id: 'line', label: '直线', icon: 'ri-subtract-line' },
   { id: 'arrow', label: '箭头', icon: 'ri-arrow-right-up-line' },
@@ -167,9 +169,15 @@ const canvasRef = ref<HTMLCanvasElement | null>(null)
 const textInputRef = ref<HTMLInputElement | null>(null)
 
 const strokes = ref<Stroke[]>([])
+const laserPoint = ref<Point | null>(null)
 let currentStroke: Stroke | null = null
 let drawing = false
 let ro: ResizeObserver | null = null
+
+function pushLaser(pt: Point) {
+  laserPoint.value = pt
+  redraw()
+}
 
 const textBox = reactive({
   open: false,
@@ -261,6 +269,25 @@ function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke) {
   ctx.restore()
 }
 
+function drawLaser(ctx: CanvasRenderingContext2D) {
+  const p = laserPoint.value
+  if (!p) return
+  ctx.save()
+  ctx.fillStyle = 'rgba(255, 59, 48, 0.28)'
+  ctx.beginPath()
+  ctx.arc(p.x, p.y, 14, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#ff3b30'
+  ctx.beginPath()
+  ctx.arc(p.x, p.y, 5, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#fff'
+  ctx.beginPath()
+  ctx.arc(p.x, p.y, 2, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+}
+
 function redraw() {
   const canvas = canvasRef.value
   if (!canvas) return
@@ -273,6 +300,7 @@ function redraw() {
   ctx.scale(dpr, dpr)
   for (const s of strokes.value) drawStroke(ctx, s)
   if (currentStroke) drawStroke(ctx, currentStroke)
+  drawLaser(ctx)
   ctx.restore()
 }
 
@@ -284,6 +312,11 @@ function pointOf(e: PointerEvent): Point {
 function onPointerDown(e: PointerEvent) {
   if (!props.active || e.button !== 0) return
   const pt = pointOf(e)
+  if (tool.value === 'laser') {
+    canvasRef.value?.setPointerCapture(e.pointerId)
+    pushLaser(pt)
+    return
+  }
   if (tool.value === 'text') {
     textBox.x = pt.x
     textBox.y = pt.y
@@ -304,6 +337,10 @@ function onPointerDown(e: PointerEvent) {
 }
 
 function onPointerMove(e: PointerEvent) {
+  if (props.active && tool.value === 'laser') {
+    pushLaser(pointOf(e))
+    return
+  }
   if (!drawing || !currentStroke) return
   const pt = pointOf(e)
   if (currentStroke.tool === 'pen' || currentStroke.tool === 'highlighter' || currentStroke.tool === 'eraser') {
@@ -311,6 +348,12 @@ function onPointerMove(e: PointerEvent) {
   } else {
     currentStroke.points = [currentStroke.points[0], pt]
   }
+  redraw()
+}
+
+function onPointerLeave() {
+  if (tool.value !== 'laser' || !laserPoint.value) return
+  laserPoint.value = null
   redraw()
 }
 
@@ -350,11 +393,21 @@ function clearAll() {
   redraw()
 }
 
+watch(tool, (next) => {
+  if (next === 'laser' || !laserPoint.value) return
+  laserPoint.value = null
+  redraw()
+})
+
 watch(
   () => props.active,
   (on) => {
     if (on) void nextTick(syncCanvasSize)
-    else textBox.open = false
+    else {
+      textBox.open = false
+      laserPoint.value = null
+      redraw()
+    }
   },
 )
 
@@ -372,9 +425,14 @@ onBeforeUnmount(() => {
   ro = null
 })
 
+function setTool(next: ToolId) {
+  tool.value = next
+}
+
 defineExpose({
   getCanvas: () => canvasRef.value,
   clearAll,
+  setTool,
 })
 </script>
 
@@ -395,6 +453,9 @@ defineExpose({
   pointer-events: auto;
   cursor: crosshair;
   touch-action: none;
+}
+.ann-canvas.laser {
+  cursor: none;
 }
 .ann-text-pop {
   position: absolute;

@@ -13,7 +13,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 import numpy as np
-from speech import DEFAULT_TERMS, LANGUAGES, Models, align, identify, samples, words
+from speech import DEFAULT_TERMS, LANGUAGES, Models, align, identify, is_backchannel, samples, words
 from minutes import draft
 from vault import Vault
 
@@ -474,7 +474,7 @@ class App:
             return {"id": None}
         with self.slot():
             raw, lang = self.models.hear(pcm, language)
-            if not raw:
+            if not raw or is_backchannel(raw):
                 return {"id": None}
             with self.db() as c:
                 people = [

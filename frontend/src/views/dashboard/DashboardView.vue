@@ -410,7 +410,7 @@
                   title="复制会议邀请链接与信息"
                   @click="handleShare(m)"
                 >
-                  分享
+                  <i class="ri-share-forward-line" />分享
                 </button>
                 <button
                   v-if="m.managed && m.isHost && m.status === 'scheduled'"
@@ -443,7 +443,7 @@
                     type="button"
                     @click="handleJoin(m)"
                   >
-                    入会
+                    <i class="ri-login-circle-line" />入会
                   </button>
                   <button
                     v-if="m.managed && m.isHost"
@@ -451,7 +451,7 @@
                     type="button"
                     @click="handleStop(m)"
                   >
-                    结束
+                    <i class="ri-shut-down-line" />结束
                   </button>
                 </template>
                 <button
@@ -460,7 +460,7 @@
                   type="button"
                   @click="goPreMeeting(m)"
                 >
-                  入会
+                  <i class="ri-login-circle-line" />入会
                 </button>
               </div>
             </li>
@@ -1628,8 +1628,11 @@ onBeforeUnmount(() => {
 }
 
 .hm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   height: 30px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--bg-card);
@@ -1638,6 +1641,10 @@ onBeforeUnmount(() => {
   font-weight: 550;
   cursor: pointer;
   white-space: nowrap;
+}
+.hm-btn i {
+  font-size: 14px;
+  line-height: 1;
 }
 
 .hm-btn:hover {

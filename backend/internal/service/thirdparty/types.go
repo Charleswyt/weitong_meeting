@@ -381,7 +381,7 @@ func roundInt(f float64) int {
 // 裸的本地接收速率，本来就跨腿。
 //
 // 顶层没有这个键，只读 transportMetrics。没有就是 0，消费方必须显示"统计中"，
-// **不许拿本端下行接收速率顶上去** —— 那是另一条腿上的数，混进来倍率就没有意义了。
+// **不许拿本端接收接收速率顶上去** —— 那是另一条腿上的数，混进来倍率就没有意义了。
 //
 // 〔我方不用它做分子分母的商，但仍在用它〕2026-11-05 云边对拍证明：这两个数虽然是同一条腿上的，
 // 但平台侧的出站量是**瞬时**值，秒级摆 ±30%、还会出现出站 > 编码输出的倒挂（30 s 内比值 0.74–1.84）。
@@ -390,7 +390,7 @@ func roundInt(f float64) int {
 //
 // 〔两条"不可达所以不加守卫"的账，Part 3 落地后重估过一遍〕
 //
-//	① 三方的 `sameRkSource → 0` 那支（远端行：`sourceDeviceId === rkTransportMetrics.deviceId` 时不采本机下行）
+//	① 三方的 `sameRkSource → 0` 那支（远端行：`sourceDeviceId === rkTransportMetrics.deviceId` 时不采本机接收）
 //	   要求 `publication.rkTransportMetrics` 存在。**我方从不解析这个字段**，三方自己也只刷新已存在的对象、
 //	   从不创建它（`tp-meeting.js` 的 `refreshLocalTransportStats`）—— 所以即便船端来源已改成 `rk_browser_roi`，
 //	   这一支在我方仍然**结构上不可达**，按"不可达就不加守卫"只记账。
@@ -439,7 +439,7 @@ func (p Publication) CompressionKind() string {
 	}
 }
 
-// VideoSourceTelemetry 是**发布端**实测出来的"压缩前"编码码率，随 heartbeat 的 mediaState 上行。
+// VideoSourceTelemetry 是**发布端**实测出来的"压缩前"编码码率，随 heartbeat 的 mediaState 发送。
 // 它是「原始速率/压缩倍率/节省带宽」这三个量的唯一真源：订阅端自己算不出压缩前的数，
 // 只能读服务端转发进该路 `transportMetrics.sourceVideoBitrateKbps` 的这份上报。
 //
