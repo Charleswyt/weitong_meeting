@@ -31,11 +31,33 @@ func TestMeetingSchemaAndEndEvents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("CREATE TABLE meeting_appointment (ID INTEGER PRIMARY KEY, STATUS TEXT, END_REASON TEXT, UPDATED_AT TIMESTAMP, DELETED_AT TIMESTAMP)")
+	exec("CREATE TABLE meeting_appointment (ID INTEGER PRIMARY KEY, STATUS TEXT, END_REASON TEXT, CREATOR_ID INTEGER DEFAULT 0, UPDATED_AT TIMESTAMP, DELETED_AT TIMESTAMP)")
 	exec("INSERT INTO meeting_appointment(ID,STATUS,UPDATED_AT) VALUES(1,'running',NULL),(2,'running',NULL),(3,'cancelled',NULL),(4,'ended','2021-09-01 12:00:00'),(5,'running',NULL)")
 	must(UpgradeMeetingSchema(ctx, db))
 	exec("INSERT INTO user_contact(OWNER_ID,CONTACT_ID,REMARK) VALUES(1,2,'private')")
 	must(UpgradeMeetingSchema(ctx, db))
+	exec("CREATE TABLE meeting_attendance(APPOINTMENT_ID INTEGER, USER_ID INTEGER)")
+	exec("UPDATE meeting_appointment SET CREATOR_ID=6 WHERE ID=1")
+	exec("INSERT INTO meeting_attendance VALUES(1,7),(2,8)")
+	for user, want := range map[int64]bool{6: true, 7: true, 8: false} {
+		got, err := service.CanAccessFollowups(ctx, 1, user)
+		must(err)
+		if got != want {
+			t.Fatalf("followup visibility for %d: got %v", user, got)
+		}
+	}
+	exec("INSERT INTO chat_file(MEETING_ID, USER_ID, NAME, MIME, KIND, DATA) VALUES(1,7,'agenda.txt','text/plain','file',X'6162')")
+	item := service.FollowupItem{Id: "one", Kind: "todo", Matter: "确认议程"}
+	must(service.SyncFollowups(ctx, 1, []service.FollowupItem{item}))
+	must(service.SetFollowupDone(ctx, 1, item.Id, true))
+	must(UpgradeMeetingSchema(ctx, db))
+	item.Matter = "复核议程"
+	must(service.SyncFollowups(ctx, 1, []service.FollowupItem{item}))
+	rows, err := service.ListFollowups(ctx, 1)
+	must(err)
+	if len(rows) != 1 || !rows[0].Done || rows[0].Matter != item.Matter {
+		t.Fatal("followup state lost on migration or resync")
+	}
 	v, err := db.GetValue(ctx, "SELECT REMARK FROM user_contact WHERE OWNER_ID=1 AND CONTACT_ID=2")
 	must(err)
 	if v.String() != "private" {

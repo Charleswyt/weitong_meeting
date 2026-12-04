@@ -279,6 +279,16 @@
       "key": "contactKeyword",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "followupId",
+      "value": "demo-todo-1",
+      "type": "string"
+    },
+    {
+      "key": "chatFileId",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -8636,6 +8646,292 @@
               {
                 "key": "Content-Type",
                 "value": "application/json",
+                "type": "text"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 等候室、会后跟进与聊天附件",
+      "item": [
+        {
+          "name": "处理等候成员",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/meetings/{{webMeetingId}}/lobby/admit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "meetings",
+                "{{webMeetingId}}",
+                "lobby",
+                "admit"
+              ]
+            },
+            "description": "由本场主持人调用。action 为 admit 或 reject，userId 为等候名单中的用户编号。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": {{contactUserId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "查看会后跟进",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/meetings/{{webMeetingId}}/followups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "meetings",
+                "{{webMeetingId}}",
+                "followups"
+              ]
+            },
+            "description": "会议创建者或实际参会者可使用。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              }
+            ]
+          }
+        },
+        {
+          "name": "同步决议和待办",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/meetings/{{webMeetingId}}/followups/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "meetings",
+                "{{webMeetingId}}",
+                "followups",
+                "sync"
+              ]
+            },
+            "description": "会议创建者或实际参会者可使用。同一场按事项 ID 同步，保留完成状态和提醒。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"id\": \"{{followupId}}\",\n      \"kind\": \"todo\",\n      \"matter\": \"确认会议纪要\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "修改跟进完成状态",
+          "request": {
+            "method": "PUT",
+            "url": {
+              "raw": "{{baseUrl}}/meetings/{{webMeetingId}}/followups/{{followupId}}/done",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "meetings",
+                "{{webMeetingId}}",
+                "followups",
+                "{{followupId}}",
+                "done"
+              ]
+            },
+            "description": "会议创建者或实际参会者可使用。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"done\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "设置或取消跟进提醒",
+          "request": {
+            "method": "PUT",
+            "url": {
+              "raw": "{{baseUrl}}/meetings/{{webMeetingId}}/followups/{{followupId}}/remind",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "meetings",
+                "{{webMeetingId}}",
+                "followups",
+                "{{followupId}}",
+                "remind"
+              ]
+            },
+            "description": "会议创建者或实际参会者可使用。传空字符串可取消提醒。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"remindAt\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "我的到期提醒",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/meetings/followups/reminders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "meetings",
+                "followups",
+                "reminders"
+              ]
+            },
+            "description": "返回本人创建或实际参加过的会议中已到期且尚未完成的事项。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              }
+            ]
+          }
+        },
+        {
+          "name": "发送会议附件或语音",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/chat/files",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "files"
+              ]
+            },
+            "description": "仅当前参会者可上传。附件最大 8 MiB，语音最大 2 MiB。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "meetingId",
+                  "value": "{{webMeetingId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "kind",
+                  "value": "file",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "读取会议附件或语音",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/chat/files/{{chatFileId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "files",
+                "{{chatFileId}}"
+              ]
+            },
+            "description": "上传者或当前在会成员可读取。返回原始字节，附件使用下载方式，语音可播放。",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
                 "type": "text"
               }
             ]

@@ -2093,7 +2093,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 10px;
   border-radius: 10px;
-  background: var(--bg-page, var(--el-fill-color-lighter));
+  background: var(--bg-soft);
 }
 .ma-follow-list li.done { opacity: 0.62; }
 .ma-follow-main { min-width: 0; flex: 1; }

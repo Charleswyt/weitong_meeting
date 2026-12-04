@@ -40,6 +40,84 @@ components:
 
   # ---- 信封（所有非流式响应的最外层；来源 backend/internal/response/response.go）----
   schemas:
+    FollowupInput:
+      type: object
+      required:
+      - id
+      - kind
+      - matter
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        kind:
+          type: string
+          enum:
+          - resolution
+          - todo
+        owner:
+          type: string
+        matter:
+          type: string
+          minLength: 1
+          maxLength: 200
+        due:
+          type: string
+    MeetingFollowup:
+      type: object
+      required:
+      - id
+      - kind
+      - owner
+      - matter
+      - due
+      - done
+      - remindAt
+      - meetingId
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        kind:
+          type: string
+          enum:
+          - resolution
+          - todo
+        owner:
+          type: string
+        matter:
+          type: string
+          minLength: 1
+          maxLength: 200
+        due:
+          type: string
+        done:
+          type: boolean
+        remindAt:
+          type: string
+          description: 未设置时为空串
+        meetingId:
+          type: integer
+          format: int64
+        title:
+          type: string
+    MeetingLobbyEntry:
+      type: object
+      required:
+      - userId
+      - displayName
+      - requestedAtMs
+      properties:
+        userId:
+          type: integer
+          format: int64
+        displayName:
+          type: string
+        requestedAtMs:
+          type: integer
+          format: int64
     Envelope:
       type: object
       description: 单对象响应信封 response.Ok（response.go:10-21）
@@ -369,6 +447,8 @@ components:
       x-source: backend/internal/model/meeting_state.go:35-63
       required: [id, ownerId, ownerName, kind, video, audio, width, height, fps, sourceBitrateKbps, ingressBitrateKbps, compressionKind, videoCodec, active, endpoints]
       properties:
+        mediaLabel: { type: string, description: 发布时的画面标签，例如前摄或后摄。 }
+        lane: { type: string, enum: [primary, secondary], description: 摄像头发布通道。 }
         videoStats: { $ref: '#/components/schemas/VideoStats' }
         id: { type: string, description: 后端签发的流号，不等于三方 publicationId, x-source: meeting_state.go:36 }
         ownerId: { type: string, x-source: meeting_state.go:37 }
@@ -896,6 +976,290 @@ security:
   - bearerAuth: []
 
 paths:
+  /meetings/{id}/lobby/{action}:
+    post:
+      summary: 处理等候成员
+      description: 由本场主持人调用。action 为 admit 或 reject，userId 为等候名单中的用户编号。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Envelope'
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                      - entries
+                      - action
+                      - userId
+                      properties:
+                        entries:
+                          type: array
+                          items:
+                            $ref: '#/components/schemas/MeetingLobbyEntry'
+                        action:
+                          type: string
+                        userId:
+                          type: integer
+                          format: int64
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: action
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - admit
+          - reject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - userId
+              properties:
+                userId:
+                  type: integer
+                  format: int64
+  /meetings/{id}/followups:
+    get:
+      summary: 查看会后跟进
+      description: 会议创建者或实际参会者可使用。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Envelope'
+                - type: object
+                  properties:
+                    data:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/MeetingFollowup'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+  /meetings/{id}/followups/sync:
+    post:
+      summary: 同步决议和待办
+      description: 会议创建者或实际参会者可使用。同一场按事项 ID 同步，保留完成状态和提醒。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Envelope'
+                - type: object
+                  properties:
+                    data:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/MeetingFollowup'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - items
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/FollowupInput'
+  /meetings/{id}/followups/{followupId}/done:
+    put:
+      summary: 修改跟进完成状态
+      description: 会议创建者或实际参会者可使用。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: followupId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - done
+              properties:
+                done:
+                  type: boolean
+  /meetings/{id}/followups/{followupId}/remind:
+    put:
+      summary: 设置或取消跟进提醒
+      description: 会议创建者或实际参会者可使用。传空字符串可取消提醒。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: followupId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - remindAt
+              properties:
+                remindAt:
+                  type: string
+  /meetings/followups/reminders:
+    get:
+      summary: 我的到期提醒
+      description: 返回本人创建或实际参加过的会议中已到期且尚未完成的事项。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Envelope'
+                - type: object
+                  properties:
+                    data:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/MeetingFollowup'
+  /chat/files:
+    post:
+      summary: 发送会议附件或语音
+      description: 仅当前参会者可上传。附件最大 8 MiB，语音最大 2 MiB。
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Envelope'
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                      - url
+                      properties:
+                        url:
+                          type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - meetingId
+              - file
+              properties:
+                meetingId:
+                  type: integer
+                  format: int64
+                kind:
+                  type: string
+                  enum:
+                  - file
+                  - voice
+                file:
+                  type: string
+                  format: binary
+  /chat/files/{id}:
+    get:
+      summary: 读取会议附件或语音
+      description: 上传者或当前在会成员可读取。返回原始字节，附件使用下载方式，语音可播放。
+      security:
+      - bearerAuth: []
+      - queryToken: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
   /auth/login:
     post:
       summary: 口令登录（SM2 信封）
@@ -1979,7 +2343,8 @@ paths:
                 targetBitrateKbps: { type: integer, x-source: api/v1/meeting.go:185 }
                 transportMode: { type: string, enum: [original, cloud], default: original }
                 encodingStrategy: { type: string, enum: [source_frames, bandwidth_first, optimized], description: 云端压缩默认 source_frames }
-                mediaLabel: { type: string, x-source: api/v1/meeting.go:187 }
+                mediaLabel: { type: string, x-source: api/v1/meeting.go:268 }
+                lane: { type: string, enum: [primary, secondary], description: 摄像头默认使用主通道。 }
       responses:
         '200':
           description: data=PublicationCreateData

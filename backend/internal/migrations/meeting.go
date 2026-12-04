@@ -27,6 +27,37 @@ func UpgradeMeetingSchema(ctx context.Context, db gdb.DB) error {
 				return fmt.Errorf("增加 meeting_appointment.ENDED_AT: %w", err)
 			}
 		}
+		for _, ddl := range []string{
+			`CREATE TABLE IF NOT EXISTS meeting_followup (
+		id VARCHAR(64) NOT NULL,
+		appointment_id INTEGER NOT NULL,
+		kind VARCHAR(16) NOT NULL,
+		owner_name VARCHAR(64) DEFAULT '',
+		matter VARCHAR(512) NOT NULL,
+		due_text VARCHAR(128) DEFAULT '',
+		done INTEGER DEFAULT 0,
+		remind_at DATETIME DEFAULT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (appointment_id, id)
+	)`,
+			`CREATE INDEX IF NOT EXISTS idx_meeting_followup_remind ON meeting_followup(remind_at)`,
+			`CREATE TABLE IF NOT EXISTS chat_file (
+			ID INTEGER PRIMARY KEY AUTOINCREMENT,
+			MEETING_ID INTEGER NOT NULL,
+			USER_ID INTEGER NOT NULL,
+			NAME VARCHAR(80) NOT NULL,
+			MIME VARCHAR(128) NOT NULL,
+			KIND VARCHAR(8) NOT NULL,
+			DATA BLOB NOT NULL,
+			CREATED_AT VARCHAR(32) DEFAULT ''
+		)`,
+			`CREATE INDEX IF NOT EXISTS idx_chat_file_created ON chat_file(CREATED_AT)`,
+		} {
+			if _, err := tx.Exec(ddl); err != nil {
+				return fmt.Errorf("升级会后跟进和聊天附件表: %w", err)
+			}
+		}
 		return nil
 	})
 }

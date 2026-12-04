@@ -14,7 +14,7 @@
     append-to-body
     @update:model-value="(v: boolean) => !v && emit('close')"
   >
-    <p class="wm-note">保存后，这场会里的其他人会看到同一份水印。云端会议服务还是旧版时，对方暂时看不到。</p>
+    <p class="wm-note">保存后，这场会里的其他人会看到同一份水印。</p>
     <label class="wm-row">
       <span>显示水印</span>
       <input v-model="draft.enabled" type="checkbox" />

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/glog"
 	"github.com/gogf/gf/v2/os/gtime"
@@ -22,62 +23,48 @@ type FollowupItem struct {
 
 const followupTable = "meeting_followup"
 
+// 主持人和实际参加过本场的人可以协作处理会后事项。
+const followupAudience = `(m.creator_id = ? OR EXISTS (
+ SELECT 1 FROM meeting_attendance a WHERE a.appointment_id = m.id AND a.user_id = ?
+))`
+
+func CanAccessFollowups(ctx context.Context, appointmentId, userId int64) (bool, error) {
+	if userId <= 0 {
+		return false, nil
+	}
+	v, err := g.DB().GetValue(ctx, `SELECT COUNT(*) FROM meeting_appointment m
+WHERE m.id = ? AND m.deleted_at IS NULL AND `+followupAudience, appointmentId, userId, userId)
+	if err != nil {
+		return false, err
+	}
+	return v.Int() > 0, nil
+}
+
 func SyncFollowups(ctx context.Context, appointmentId int64, items []FollowupItem) error {
 	if appointmentId == 0 {
 		return nil
 	}
-	now := gtime.Now()
-	for _, it := range items {
-		id := strings.TrimSpace(it.Id)
-		if id == "" || utf8.RuneCountInString(id) > 64 {
-			continue
+	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		now := gtime.Now()
+		for _, it := range items {
+			id := strings.TrimSpace(it.Id)
+			matter := trimFollow(it.Matter, 200)
+			if id == "" || utf8.RuneCountInString(id) > 64 || matter == "" || (it.Kind != "resolution" && it.Kind != "todo") {
+				continue
+			}
+			// 两端可以同时同步同一份纪要，已完成标记和提醒由各自的操作更新。
+			_, err := tx.Exec(`INSERT INTO meeting_followup
+ (appointment_id, id, kind, owner_name, matter, due_text, created_at, updated_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(appointment_id, id) DO UPDATE SET kind=excluded.kind, owner_name=excluded.owner_name,
+ matter=excluded.matter, due_text=excluded.due_text, updated_at=excluded.updated_at`,
+				appointmentId, id, it.Kind, trimFollow(it.Owner, 40), matter, trimFollow(it.Due, 64), now, now)
+			if err != nil {
+				return err
+			}
 		}
-		kind := it.Kind
-		if kind != "resolution" && kind != "todo" {
-			continue
-		}
-		matter := trimFollow(it.Matter, 200)
-		if matter == "" {
-			continue
-		}
-		owner := trimFollow(it.Owner, 40)
-		due := trimFollow(it.Due, 64)
-		n, err := g.DB().Model(followupTable).Ctx(ctx).
-			Where("appointment_id", appointmentId).
-			Where("id", id).
-			Count()
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			_, err = g.DB().Model(followupTable).Ctx(ctx).
-				Where("appointment_id", appointmentId).
-				Where("id", id).
-				Data(g.Map{
-					"kind":       kind,
-					"owner_name": owner,
-					"matter":     matter,
-					"due_text":   due,
-					"updated_at": now,
-				}).Update()
-		} else {
-			_, err = g.DB().Model(followupTable).Ctx(ctx).Data(g.Map{
-				"id":             id,
-				"appointment_id": appointmentId,
-				"kind":           kind,
-				"owner_name":     owner,
-				"matter":         matter,
-				"due_text":       due,
-				"done":           0,
-				"created_at":     now,
-				"updated_at":     now,
-			}).Insert()
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func ListFollowups(ctx context.Context, appointmentId int64) ([]FollowupItem, error) {
@@ -171,13 +158,7 @@ SELECT f.id, f.appointment_id, f.kind, f.owner_name, f.matter, f.due_text, f.rem
 FROM meeting_followup f
 JOIN meeting_appointment m ON m.id = f.appointment_id AND m.deleted_at IS NULL
 WHERE f.done = 0 AND f.remind_at IS NOT NULL AND f.remind_at <= ?
-  AND (
-    m.creator_id = ?
-    OR EXISTS (
-      SELECT 1 FROM meeting_attendance a
-      WHERE a.appointment_id = f.appointment_id AND a.user_id = ?
-    )
-  )
+  AND `+followupAudience+`
 ORDER BY f.remind_at ASC
 LIMIT 50
 `, gtime.Now(), userId, userId).Scan(&rows)
@@ -209,4 +190,3 @@ func trimFollow(s string, n int) string {
 	}
 	return string([]rune(s)[:n])
 }
-

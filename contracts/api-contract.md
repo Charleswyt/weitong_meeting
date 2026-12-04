@@ -937,7 +937,7 @@ WS 这条是冗余、正确性以 REST 为准，理由与 `media` 同（WS 未�
 `allowWaiting=1` 时，非主持人入会先进入本域等候室（`waiting=true`，不进三方）；主持人通过
 `POST /meetings/{id}/lobby/admit|reject` 放行或拒绝，WS `lobby` / `lobby_decision` 同步名单。
 批注/激光笔/水印走 WS `ink`/`laser`/`mark`；语音对讲除 REST `/talk` 外也可走 WS `talk`（回 `talk_result`）。
-会后跟进落本库 `meeting_followup`，接口见 `/meetings/{id}/followups*` 与 `/meetings/followups/reminders`。
+会后跟进限会议创建者或实际参加过本场会议的账号。跟进落本库 `meeting_followup`，接口见 `/meetings/{id}/followups*` 与 `/meetings/followups/reminders`。
 
 - 会议锁定、主持人强制禁言 —— 上游无能力，未接入前不做控件
 - 预约弹窗的「受邀成员」选择区：本轮按需求冻结（不接入、不演示），入会准入不受邀请名单约束

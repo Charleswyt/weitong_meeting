@@ -60,7 +60,7 @@ function classifyForm(title: string): 'online' | 'offline' | 'hybrid' {
 }
 
 function isEdgeTitle(title: string): boolean {
-  return containsAny(title.toLowerCase(), ['边缘', '边端', '卫星', '卫通', '板卡', '车载', '便携', '前指', '外场', 'edge'])
+  return /边缘|边端|卫星|卫通|板卡|车载|便携|前指|外场|edge/i.test(title)
 }
 
 function classifyCategory(title: string): string {

@@ -311,7 +311,7 @@ async function onDrop(e: DragEvent) {
 
 function uploadFailText(e: unknown, what: string) {
   const status = (e as { response?: { status?: number } })?.response?.status
-  if (status === 404) return `${what}接口不存在，当前会议服务还没有这一条`
+  if (status === 404) return `${what}暂时不可用，请稍后重试`
   if (e instanceof ApiError && e.message) return e.message
   return `${what}上传失败，请重试`
 }

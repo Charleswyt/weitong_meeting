@@ -45,22 +45,26 @@ func (c *Controller) LobbyDecide(r *ghttp.Request) {
 	response.Ok(r, g.Map{"entries": entries, "action": action, "userId": req.UserId})
 }
 
-func (c *Controller) managedAppointmentId(meetingId int64) (int64, bool) {
-	if !session.IsManaged(meetingId) {
-		return 0, false
+func (c *Controller) allowFollowups(r *ghttp.Request, appointmentId int64) bool {
+	if !session.IsManaged(appointmentId) {
+		response.Fail(r, "只有本系统预约的会议支持会后跟进")
+		return false
 	}
-	return meetingId, true
+	ctx := r.Context()
+	allowed, err := service.CanAccessFollowups(ctx, appointmentId, service.GetUserIdFromCtx(ctx))
+	if err != nil {
+		response.FailSystem(r, "读取会议失败", err)
+		return false
+	}
+	if !allowed {
+		response.Fail(r, "会议不存在")
+	}
+	return allowed
 }
 
 func (c *Controller) ListFollowups(r *ghttp.Request) {
-	id := r.Get("id").Int64()
-	appointmentId, ok := c.managedAppointmentId(id)
-	if !ok {
-		response.Fail(r, "只有本系统预约的会议支持会后跟进")
-		return
-	}
-	if _, err := c.meetingSvc.GetDetail(r.Context(), appointmentId); err != nil {
-		response.Fail(r, "会议不存在")
+	appointmentId := r.Get("id").Int64()
+	if !c.allowFollowups(r, appointmentId) {
 		return
 	}
 	items, err := service.ListFollowups(r.Context(), appointmentId)
@@ -77,13 +81,8 @@ func (c *Controller) SyncFollowups(r *ghttp.Request) {
 		response.FailValidate(r, err)
 		return
 	}
-	appointmentId, ok := c.managedAppointmentId(req.Id)
-	if !ok {
-		response.Fail(r, "只有本系统预约的会议支持会后跟进")
-		return
-	}
-	if _, err := c.meetingSvc.GetDetail(r.Context(), appointmentId); err != nil {
-		response.Fail(r, "会议不存在")
+	appointmentId := req.Id
+	if !c.allowFollowups(r, appointmentId) {
 		return
 	}
 	items := make([]service.FollowupItem, 0, len(req.Items))
@@ -113,9 +112,8 @@ func (c *Controller) FollowupDone(r *ghttp.Request) {
 	if req.FollowupId == "" {
 		req.FollowupId = r.Get("followupId").String()
 	}
-	appointmentId, ok := c.managedAppointmentId(req.Id)
-	if !ok {
-		response.Fail(r, "只有本系统预约的会议支持会后跟进")
+	appointmentId := req.Id
+	if !c.allowFollowups(r, appointmentId) {
 		return
 	}
 	if err := service.SetFollowupDone(r.Context(), appointmentId, req.FollowupId, req.Done); err != nil {
@@ -134,9 +132,8 @@ func (c *Controller) FollowupRemind(r *ghttp.Request) {
 	if req.FollowupId == "" {
 		req.FollowupId = r.Get("followupId").String()
 	}
-	appointmentId, ok := c.managedAppointmentId(req.Id)
-	if !ok {
-		response.Fail(r, "只有本系统预约的会议支持会后跟进")
+	appointmentId := req.Id
+	if !c.allowFollowups(r, appointmentId) {
 		return
 	}
 	if err := service.SetFollowupRemind(r.Context(), appointmentId, req.FollowupId, req.RemindAt); err != nil {

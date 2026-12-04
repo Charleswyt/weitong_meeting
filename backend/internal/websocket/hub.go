@@ -128,7 +128,7 @@ type Room struct {
 	lasers  map[string]laserDot
 	mark    *boardMark
 	// lobby 是 allowWaiting 开启后的等候室：未放行前不进三方。
-	lobby *lobbyState
+	lobby lobbyState
 	// lastClockSent 只由 poll 协程读写，把对时广播压到几秒一次。
 	lastClockSent time.Time
 }

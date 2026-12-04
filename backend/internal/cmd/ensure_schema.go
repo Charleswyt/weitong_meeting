@@ -139,30 +139,6 @@ func ensureInterviewAccountTable(ctx context.Context) {
 	}
 }
 
-// ensureFollowupTable 会后跟进表：存量库补建，新库走 sqlite_create / create.sql。
-func ensureFollowupTable(ctx context.Context) {
-	ddl := `CREATE TABLE IF NOT EXISTS meeting_followup (
-		id VARCHAR(64) NOT NULL,
-		appointment_id INTEGER NOT NULL,
-		kind VARCHAR(16) NOT NULL,
-		owner_name VARCHAR(64) DEFAULT '',
-		matter VARCHAR(512) NOT NULL,
-		due_text VARCHAR(128) DEFAULT '',
-		done INTEGER DEFAULT 0,
-		remind_at DATETIME DEFAULT NULL,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		PRIMARY KEY (appointment_id, id)
-	)`
-	if _, err := g.DB().Exec(ctx, ddl); err != nil {
-		g.Log().Warningf(ctx, "创建 meeting_followup 表失败: %v", err)
-		return
-	}
-	if _, err := g.DB().Exec(ctx, `CREATE INDEX IF NOT EXISTS idx_meeting_followup_remind ON meeting_followup(remind_at)`); err != nil {
-		g.Log().Warningf(ctx, "创建 idx_meeting_followup_remind 失败: %v", err)
-	}
-}
-
 // ensureClientPrefTables 个人偏好（原浏览器 localStorage）与产品反馈 / 点赞。
 func ensureClientPrefTables(ctx context.Context) {
 	ddls := []string{
@@ -196,17 +172,6 @@ func ensureClientPrefTables(ctx context.Context) {
 			CREATED_AT VARCHAR(32) DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_chat_image_created ON chat_image(CREATED_AT)`,
-		`CREATE TABLE IF NOT EXISTS chat_file (
-			ID INTEGER PRIMARY KEY AUTOINCREMENT,
-			MEETING_ID INTEGER NOT NULL,
-			USER_ID INTEGER NOT NULL,
-			NAME VARCHAR(80) NOT NULL,
-			MIME VARCHAR(128) NOT NULL,
-			KIND VARCHAR(8) NOT NULL,
-			DATA BLOB NOT NULL,
-			CREATED_AT VARCHAR(32) DEFAULT ''
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_chat_file_created ON chat_file(CREATED_AT)`,
 	}
 	for _, ddl := range ddls {
 		if _, err := g.DB().Exec(ctx, ddl); err != nil {

@@ -81,7 +81,6 @@ var Main = gcmd.Command{
 		ensureMeetingEndReasonColumn(ctx)
 		ensureMeetingPasswordColumn(ctx)
 		ensureInterviewAccountTable(ctx)
-		ensureFollowupTable(ctx)
 		ensureUserLoginAuditTable(ctx)
 		ensureClientPrefTables(ctx)
 		if err := g.DB().GetCore().ClearTableFields(ctx, "meeting_appointment"); err != nil {

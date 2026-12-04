@@ -16,6 +16,7 @@ type LobbyEntry struct {
 }
 
 type lobbyState struct {
+	once     sync.Once
 	mu       sync.Mutex
 	waiting  map[int64]LobbyEntry
 	admitted map[int64]struct{}
@@ -23,14 +24,13 @@ type lobbyState struct {
 }
 
 func (room *Room) lobbyOf() *lobbyState {
-	if room.lobby == nil {
-		room.lobby = &lobbyState{
-			waiting:  map[int64]LobbyEntry{},
-			admitted: map[int64]struct{}{},
-			rejected: map[int64]struct{}{},
-		}
-	}
-	return room.lobby
+	st := &room.lobby
+	st.once.Do(func() {
+		st.waiting = make(map[int64]LobbyEntry)
+		st.admitted = make(map[int64]struct{})
+		st.rejected = make(map[int64]struct{})
+	})
+	return st
 }
 
 func (h *Hub) LobbySnapshot(meetingId int64) []LobbyEntry {
@@ -93,10 +93,10 @@ func (h *Hub) IsLobbyAdmitted(meetingId, userId int64) bool {
 	h.mu.Lock()
 	room, ok := h.rooms[meetingId]
 	h.mu.Unlock()
-	if !ok || room.lobby == nil {
+	if !ok {
 		return false
 	}
-	st := room.lobby
+	st := room.lobbyOf()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	_, ok = st.admitted[userId]
@@ -107,10 +107,10 @@ func (h *Hub) IsLobbyRejected(meetingId, userId int64) bool {
 	h.mu.Lock()
 	room, ok := h.rooms[meetingId]
 	h.mu.Unlock()
-	if !ok || room.lobby == nil {
+	if !ok {
 		return false
 	}
-	st := room.lobby
+	st := room.lobbyOf()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	_, ok = st.rejected[userId]
@@ -157,12 +157,16 @@ func (h *Hub) ClearLobbyUser(meetingId, userId int64) {
 	h.mu.Lock()
 	room, ok := h.rooms[meetingId]
 	h.mu.Unlock()
-	if !ok || room.lobby == nil {
+	if !ok {
 		return
 	}
-	st := room.lobby
+	st := room.lobbyOf()
 	st.mu.Lock()
+	_, waiting := st.waiting[userId]
 	delete(st.waiting, userId)
 	st.mu.Unlock()
+	if !waiting {
+		return
+	}
 	room.broadcast(WsEvent{Type: "lobby", Data: map[string]interface{}{"entries": room.lobbySnapshot()}})
 }

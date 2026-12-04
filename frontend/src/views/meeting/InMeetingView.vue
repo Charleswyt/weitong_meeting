@@ -3983,7 +3983,8 @@ ws.onChat((msg) => {
     mentionedIn(text, "所有人") ||
     (myName.value && mentionedIn(text, myName.value))
   ) {
-    ElMessage.info(`${msg.senderName || "有人"} 在聊天里提到了你`);
+    const sender = msg.senderName || "有人";
+    ElMessage.info(`${sender} 在聊天里提到了你`);
   }
 });
 

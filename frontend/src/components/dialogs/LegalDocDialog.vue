@@ -80,10 +80,7 @@ const ui = computed(() =>
 )
 
 const panelVars = computed(() => ({
-  '--legal-title': `${19 + fontStep.value}px`,
-  '--legal-h': `${15 + fontStep.value}px`,
-  '--legal-p': `${14 + fontStep.value}px`,
-  '--legal-meta': `${13 + fontStep.value}px`,
+  '--legal-font-offset': `${fontStep.value}px`,
 }))
 
 function growFont() {
@@ -127,6 +124,7 @@ watch(
   animation: legalMaskIn 0.22s ease both;
 }
 .legal-panel {
+  --legal-font-offset: 0px;
   width: min(720px, 100%);
   max-height: min(80vh, 720px);
   background: var(--bg-card);
@@ -147,7 +145,7 @@ watch(
   padding: 16px 16px 8px 20px;
 }
 .legal-head h3 {
-  font-size: var(--legal-title, 19px);
+  font-size: calc(19px + var(--legal-font-offset));
   font-weight: 650;
   min-width: 0;
   flex: 1;
@@ -207,7 +205,7 @@ watch(
 }
 .legal-updated {
   padding: 0 20px 12px;
-  font-size: var(--legal-meta, 13px);
+  font-size: calc(13px + var(--legal-font-offset));
   color: var(--text-muted);
 }
 .legal-body {
@@ -219,12 +217,12 @@ watch(
   margin-bottom: 16px;
 }
 .legal-section h4 {
-  font-size: var(--legal-h, 15px);
+  font-size: calc(15px + var(--legal-font-offset));
   font-weight: 650;
   margin-bottom: 8px;
 }
 .legal-section p {
-  font-size: var(--legal-p, 14px);
+  font-size: calc(14px + var(--legal-font-offset));
   line-height: 1.75;
   color: var(--text-secondary);
   margin-bottom: 8px;

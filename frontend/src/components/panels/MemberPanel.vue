@@ -916,7 +916,7 @@ function rateTooltip(r: MemberRow) {
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--warning-bg, #fff7e8);
-  border: 1px solid var(--warning-border, #fde68a);
+  border: 1px solid var(--warning);
 }
 .mp-lobby-head {
   display: flex;

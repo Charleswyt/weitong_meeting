@@ -39,7 +39,7 @@ var Migrate = gcmd.Command{
 // UpgradeMeetingSchema 可在放行 HTTP 流量前单独迁移已有业务库。
 var UpgradeMeetingSchema = gcmd.Command{
 	Name:  "db-upgrade-meetings",
-	Brief: "幂等升级私人通讯录和实际结束时间，仅适用于已初始化的业务库",
+	Brief: "幂等升级会议、通讯录、跟进与附件表，仅适用于已初始化的业务库",
 	Func:  func(ctx context.Context, _ *gcmd.Parser) error { return migrations.UpgradeMeetingSchema(ctx, g.DB()) },
 }
 
