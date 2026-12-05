@@ -243,14 +243,14 @@ type ScheduleInput struct {
 	CloudRecord     bool
 	HostAccount     string
 	ParticipantIds  []int64
-	// LaunchKind：quick / scheduled / share / voice。
+	// LaunchKind：quick / scheduled / share / voice / interview。
 	LaunchKind string
 }
 
 func NormalizeLaunchKind(kind string, scheduled bool) string {
 	k := strings.TrimSpace(strings.ToLower(kind))
 	switch k {
-	case "share", "voice", "quick", "scheduled":
+	case "share", "voice", "quick", "scheduled", "interview":
 		return k
 	}
 	if scheduled {
@@ -952,6 +952,9 @@ func (s *MeetingService) Update(ctx context.Context, id int64, in *ScheduleInput
 			inviteeReason = "受邀名单更新失败，请稍后重试"
 		}
 	}
+
+	// 面试工坊改期：同步抬高账号截止，避免候选人仍按旧有效期被拒。
+	SyncInterviewAccountExpiry(ctx, id, startTimeGT, in.DurationMinutes)
 
 	m.Title = in.Title
 	m.StartTime = startTimeGT

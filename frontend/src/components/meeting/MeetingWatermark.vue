@@ -44,6 +44,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useMeetingWatermark, type WatermarkLayout } from '@/utils/meetingWatermark'
 
 const props = defineProps<{
@@ -85,10 +86,13 @@ const label = computed(() => shown.value.text.trim() || props.fallback?.trim() |
 const copies = computed(() => (shown.value.layout === 'tile' || shown.value.layout === 'diagonal' ? 18 : 1))
 
 function apply() {
-  const next = { enabled: draft.enabled, text: draft.text, layout: draft.layout }
+  const next = { enabled: draft.enabled, text: draft.text.trim(), layout: draft.layout }
   save(next)
   emit('apply', { ...prefs.value })
   emit('close')
+  if (next.enabled && next.text) ElMessage.success('水印已保存')
+  else if (next.enabled) ElMessage.warning('已保存，请填写水印内容后才会显示')
+  else ElMessage.success('已保存（水印未开启显示）')
 }
 </script>
 

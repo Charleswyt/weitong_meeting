@@ -3903,6 +3903,18 @@ export interface components {
             isAsc?: string;
             status?: string;
             keyword?: string;
+            /** @description quick/scheduled/share/voice；空=不限 */
+            kind?: string;
+            /** @description 业务日 YYYY-MM-DD */
+            startFrom?: string;
+            /** @description 业务日 YYYY-MM-DD */
+            startTo?: string;
+            /** @description lt15/15to30/30to60/gt60 */
+            durationBucket?: string;
+            /** @description true=仅有可回放录制 */
+            hasRecording?: boolean;
+            /** @description true=仅有纪要 */
+            hasMinutes?: boolean;
         };
         /** @description GET /meetings/{id}/state 的 data（meeting.go:574 response.Ok(r, vo)）。 运行时比文档 §6.3:317-368 多一个顶层 cloudRecord；文档漏列（DERIVATION A5）。 */
         MeetingStateVo: {

@@ -130,7 +130,19 @@ func micAllowed(floor TalkFloor, participantId string) (bool, string) {
 	return true, ""
 }
 
-// AllowsMic 给发布接口用。房间还没建起来时按全呼全双工放行，视频会议不受话权影响。
+// SetLaunchKind 入会后写入本场类型；话权开麦门控只对 voice 生效。
+func (h *Hub) SetLaunchKind(meetingId int64, kind string) {
+	if meetingId == 0 {
+		return
+	}
+	room := h.ensureRoom(meetingId)
+	room.talkMu.Lock()
+	room.launchKind = strings.TrimSpace(strings.ToLower(kind))
+	room.talkMu.Unlock()
+}
+
+// AllowsMic 给发布接口用。房间还没建起来时按全呼全双工放行；
+// 非语音会议（含未标注 kind）不受话权影响，避免视频会误中半双工门禁。
 func (h *Hub) AllowsMic(meetingId int64, participantId string) (bool, string) {
 	h.mu.Lock()
 	room, ok := h.rooms[meetingId]
@@ -140,6 +152,9 @@ func (h *Hub) AllowsMic(meetingId int64, participantId string) (bool, string) {
 	}
 	room.talkMu.Lock()
 	defer room.talkMu.Unlock()
+	if room.launchKind != "voice" {
+		return true, ""
+	}
 	return micAllowed(room.talk, participantId)
 }
 

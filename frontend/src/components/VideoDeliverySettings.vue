@@ -1,5 +1,5 @@
 <template>
-  <div class="delivery" :data-delivery="kind" aria-label="视频传输设置">
+  <div class="delivery" :data-delivery="kind" aria-label="传输设置">
     <div class="delivery-top">
       <div class="source-switch" role="group" aria-label="配置的视频源">
         <button
@@ -28,11 +28,7 @@
     <div class="delivery-fields">
       <label class="field"
         ><span
-          >传输方式<small>{{
-            row.value.transportMode === "original"
-              ? "直接转发原始画面，延迟最低；若带宽受限可切至压缩转发。"
-              : "由云端按目标码率与策略二次压缩，节省接收带宽。"
-          }}</small></span
+          >传输方式<small>{{ transportHint }}</small></span
         >
         <select
           v-model="row.value.transportMode"
@@ -42,9 +38,15 @@
         >
           <option value="original">原始转发</option>
           <option value="cloud">压缩转发</option>
+          <option value="adaptive">网络自适应</option>
         </select>
       </label>
-      <template v-if="row.value.transportMode === 'cloud'">
+      <template
+        v-if="
+          row.value.transportMode === 'cloud' ||
+          row.value.transportMode === 'adaptive'
+        "
+      >
         <label class="field"
           ><span
             >压缩策略<small>{{
@@ -86,8 +88,10 @@ import { computed, reactive, ref, watch } from "vue";
 import { useUserStore } from "@/store/user";
 import {
   readDelivery,
+  resolveDeliveryForPublish,
   saveDelivery,
   strategies,
+  type UiVideoDelivery,
   type VideoDelivery,
   type VideoKind,
 } from "@/utils/videoDelivery";
@@ -108,7 +112,7 @@ const rows = reactive(
   (["camera", "screen"] as const).map((kind) => ({
     kind,
     label: kind === "camera" ? "摄像头" : "共享屏幕",
-    value: readDelivery(account.value, kind),
+    value: readDelivery(account.value, kind) as UiVideoDelivery,
     busy: false,
     status: "",
   })),
@@ -124,6 +128,13 @@ watch(
   { deep: true },
 );
 const row = computed(() => rows.find((r) => r.kind === kind.value)!);
+const transportHint = computed(() => {
+  const mode = row.value.value.transportMode;
+  if (mode === "original")
+    return "直接转发原始画面，延迟最低；若带宽受限可切至压缩转发。";
+  if (mode === "cloud") return "由云端按目标码率与策略二次压缩，节省接收带宽。";
+  return "网络良好时原始转发，质量下降时自动切到压缩，切换带缓冲避免来回抖动。";
+});
 async function apply(row: (typeof rows)[number]) {
   const name = account.value;
   if (!name || row.busy) return;
@@ -133,7 +144,7 @@ async function apply(row: (typeof rows)[number]) {
     value.targetBitrateKbps < 20 ||
     value.targetBitrateKbps > 6000
   ) {
-    if (value.transportMode === "cloud") {
+    if (value.transportMode === "cloud" || value.transportMode === "adaptive") {
       row.status = "请输入 20 至 6000 的整数";
       return;
     }
@@ -141,8 +152,9 @@ async function apply(row: (typeof rows)[number]) {
   }
   row.busy = true;
   try {
-    const live = await props.applyLive?.(row.kind, value);
     await saveDelivery(name, row.kind, value);
+    const liveValue = resolveDeliveryForPublish(name, row.kind);
+    const live = await props.applyLive?.(row.kind, liveValue);
     row.value.targetBitrateKbps = value.targetBitrateKbps;
     row.status = live ? "已应用到当前发布" : "已保存，下次发布时生效";
   } catch {

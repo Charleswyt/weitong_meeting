@@ -366,33 +366,162 @@ func (s *MeetingService) localForUser(ctx context.Context, userId int64) ([]enti
 }
 
 // FilterSchedule 按我方契约的查询参数过滤 + 排序 + 分页，返回当页与总数。
+// ScheduleListFilter 是 GET /meetings/list 的筛选条件（分页在过滤与排序之后）。
+type ScheduleListFilter struct {
+	Status         string
+	Keyword        string
+	Kind           string
+	StartFrom      string // YYYY-MM-DD
+	StartTo        string
+	DurationBucket string
+	HasRecording   *bool
+	HasMinutes     *bool
+	OrderBy        string
+	IsAsc          string
+	PageNum        int
+	PageSize       int
+}
+
 func FilterSchedule(items []ScheduleItem, status, keyword, orderBy, isAsc string, pageNum, pageSize int) ([]ScheduleItem, int) {
-	if pageNum < 1 {
-		pageNum = 1
+	return FilterScheduleEx(items, ScheduleListFilter{
+		Status: status, Keyword: keyword, OrderBy: orderBy, IsAsc: isAsc,
+		PageNum: pageNum, PageSize: pageSize,
+	})
+}
+
+func FilterScheduleEx(items []ScheduleItem, f ScheduleListFilter) ([]ScheduleItem, int) {
+	if f.PageNum < 1 {
+		f.PageNum = 1
 	}
-	if pageSize < 1 {
-		pageSize = 10
+	if f.PageSize < 1 {
+		f.PageSize = 10
 	}
 	kept := make([]ScheduleItem, 0, len(items))
+	kw := strings.ToLower(strings.TrimSpace(f.Keyword))
+	kind := strings.TrimSpace(strings.ToLower(f.Kind))
 	for _, it := range items {
-		if status != "" && it.Status() != status {
+		if f.Status != "" && it.Status() != f.Status {
 			continue
 		}
-		if keyword != "" && !strings.Contains(strings.ToLower(scheduleHaystack(it)), strings.ToLower(keyword)) {
+		if kw != "" && !strings.Contains(strings.ToLower(scheduleHaystack(it)), kw) {
 			continue
+		}
+		if kind != "" && it.Kind() != kind {
+			continue
+		}
+		if !matchStartDay(it, f.StartFrom, f.StartTo) {
+			continue
+		}
+		if !matchDurationBucket(it, f.DurationBucket) {
+			continue
+		}
+		if f.HasRecording != nil {
+			ready := it.HasReadyRecording()
+			if *f.HasRecording != ready {
+				continue
+			}
+		}
+		if f.HasMinutes != nil {
+			has := it.HasMinutes()
+			if *f.HasMinutes != has {
+				continue
+			}
 		}
 		kept = append(kept, it)
 	}
-	sortSchedule(kept, orderBy, isAsc)
-	start := (pageNum - 1) * pageSize
+	sortSchedule(kept, f.OrderBy, f.IsAsc)
+	start := (f.PageNum - 1) * f.PageSize
 	if start > len(kept) {
 		start = len(kept)
 	}
-	end := start + pageSize
+	end := start + f.PageSize
 	if end > len(kept) {
 		end = len(kept)
 	}
 	return kept[start:end], len(kept)
+}
+
+func matchStartDay(it ScheduleItem, from, to string) bool {
+	from = strings.TrimSpace(from)
+	to = strings.TrimSpace(to)
+	if from == "" && to == "" {
+		return true
+	}
+	ts := it.StartAt()
+	if ts <= 0 {
+		return false
+	}
+	day := gtime.NewFromTimeStamp(ts).Format("Y-m-d")
+	if from != "" && day < from {
+		return false
+	}
+	if to != "" && day > to {
+		return false
+	}
+	return true
+}
+
+func matchDurationBucket(it ScheduleItem, bucket string) bool {
+	bucket = strings.TrimSpace(bucket)
+	if bucket == "" {
+		return true
+	}
+	mins := it.EffectiveDurationMin()
+	switch bucket {
+	case "lt15":
+		return mins < 15
+	case "15to30":
+		return mins >= 15 && mins <= 30
+	case "30to60":
+		return mins > 30 && mins <= 60
+	case "gt60":
+		return mins > 60
+	default:
+		return true
+	}
+}
+
+// EffectiveDurationMin 优先用实际起止推算；否则回落预约/上游时长。
+func (it ScheduleItem) EffectiveDurationMin() int {
+	ended := it.EndedAt()
+	if ended != nil {
+		start := it.StartAt()
+		if it.Local != nil && it.Local.StartedAt != nil {
+			start = it.Local.StartedAt.Timestamp()
+		}
+		if start > 0 {
+			secs := ended.Timestamp() - start
+			if secs > 0 {
+				mins := int((secs + 59) / 60)
+				if mins < 1 {
+					mins = 1
+				}
+				return mins
+			}
+		}
+	}
+	return it.DurationMin()
+}
+
+// HasReadyRecording 上游已报录制条数时视为可回放。
+func (it ScheduleItem) HasReadyRecording() bool {
+	return it.Upstream.RecordingCount > 0
+}
+
+// HasMinutes 纪要是否就绪。产品侧纪要尚未落本库时恒 false，筛选「有纪要」结果为空。
+func (it ScheduleItem) HasMinutes() bool {
+	return false
+}
+
+// RecordingStateOf none / planned / ready
+func (it ScheduleItem) RecordingStateOf() string {
+	if it.HasReadyRecording() {
+		return "ready"
+	}
+	if it.CloudRecord() {
+		return "planned"
+	}
+	return "none"
 }
 
 func scheduleHaystack(it ScheduleItem) string {

@@ -39,6 +39,12 @@ check('1280×720@6 → 帧率 10（最低档）', same(normalizeVideoSpec(1280, 
 check('640×480@30 → 1280×720@25', same(normalizeVideoSpec(640, 480, 30), 1280, 720, 25),
   JSON.stringify(normalizeVideoSpec(640, 480, 30)))
 
+// 4b) 手机竖屏：按长边×短边套档，元数据始终报横屏，避免 bad_publication_video_spec
+check('720×1280@30 → 1280×720@25（竖屏手机）', same(normalizeVideoSpec(720, 1280, 30), 1280, 720, 25),
+  JSON.stringify(normalizeVideoSpec(720, 1280, 30)))
+check('1080×1920@30 → 1920×1080@25（竖屏手机）', same(normalizeVideoSpec(1080, 1920, 30), 1920, 1080, 25),
+  JSON.stringify(normalizeVideoSpec(1080, 1920, 30)))
+
 // 5) 拿不到 settings（0）：不猜档位，只把帧率夹到 ≤25
 check('尺寸未知时不动宽高', same(normalizeVideoSpec(0, 0, 30), 0, 0, 25), JSON.stringify(normalizeVideoSpec(0, 0, 30)))
 check('尺寸未知且帧率为 0 时仍是 0（交给上层判"拿不到"）', same(normalizeVideoSpec(0, 0, 0), 0, 0, 0))

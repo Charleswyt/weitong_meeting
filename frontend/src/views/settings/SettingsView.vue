@@ -33,6 +33,17 @@
             type="button"
             role="tab"
             class="settings-tab"
+            :class="{ active: activeTab === 'time' }"
+            :aria-selected="activeTab === 'time'"
+            @click="activeTab = 'time'"
+          >
+            <i class="ri-time-line" />
+            <span>时间设置</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="settings-tab"
             :class="{ active: activeTab === 'system' }"
             :aria-selected="activeTab === 'system'"
             @click="activeTab = 'system'"
@@ -45,7 +56,7 @@
     </div>
 
     <div class="settings-body">
-      <!-- ═══ Tab 1: 会议功能（视频 / 视频传输 / 音频） ═══ -->
+      <!-- ═══ Tab 1: 会议功能（视频 / 音频 / 传输） ═══ -->
       <template v-if="activeTab === 'meeting'">
         <section class="settings-section">
           <div class="section-head">
@@ -329,13 +340,6 @@
 
         <section class="settings-section">
           <h3 class="section-title">
-            <i class="section-title-icon ri-broadcast-line" />视频传输
-          </h3>
-          <VideoDeliverySettings />
-        </section>
-
-        <section class="settings-section">
-          <h3 class="section-title">
             <i class="section-title-icon ri-volume-up-line" />音频
           </h3>
 
@@ -495,6 +499,13 @@
             </div>
           </div>
         </section>
+
+        <section class="settings-section">
+          <h3 class="section-title">
+            <i class="section-title-icon ri-broadcast-line" />传输
+          </h3>
+          <VideoDeliverySettings />
+        </section>
       </template>
 
       <!-- ═══ Tab 2: 辅助功能（录制 / 转录翻译术语库） ═══ -->
@@ -593,7 +604,12 @@
         </section>
       </template>
 
-      <!-- ═══ Tab 3: 账号与系统（账号信息 / 网络检测 / 关于） ═══ -->
+      <!-- ═══ Tab 3: 时间设置（世界时区 / 城市 / 偏好） ═══ -->
+      <template v-else-if="activeTab === 'time'">
+        <TimeSettingsPanel />
+      </template>
+
+      <!-- ═══ Tab 4: 账号与系统（账号信息 / 网络检测 / 关于） ═══ -->
       <template v-else>
         <!-- 账号信息：原型这两行是矢量图层，头像/登录名是我方已有能力 -->
         <section class="settings-section">
@@ -688,7 +704,7 @@
             <div class="setting-left">
               <span class="setting-label">网络质量检测</span>
               <span class="setting-desc"
-                >测的是本机到当前会议系统的链路（同机/局域网常达百兆级），不是运营商公网测速；会中画面仍走会议平台</span
+                >测的是本机到云端会议平台的网络质量（时延与吞吐），用于评估入会链路；不是运营商通用宽带测速</span
               >
             </div>
             <div class="setting-right">
@@ -811,10 +827,11 @@ import {
 import { useFaceEnhancement } from "@/composables/useFaceEnhancement";
 import VersionDialog from "@/components/dialogs/VersionDialog.vue";
 import HelpFeedback from "@/components/settings/HelpFeedback.vue";
+import TimeSettingsPanel from "@/components/settings/time/TimeSettingsPanel.vue";
 import { currentRelease } from "@/data/changelog";
 import { businessDayKey } from "@/utils/time";
 
-type SettingsTab = "meeting" | "assist" | "system";
+type SettingsTab = "meeting" | "assist" | "system" | "time";
 const activeTab = ref<SettingsTab>("meeting");
 
 const {
@@ -1990,17 +2007,24 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .settings-page {
-  padding: 16px 20px 28px;
-  max-width: 900px;
-  transition: max-width 0.22s ease;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  padding: 16px 20px 0;
+  box-sizing: border-box;
 }
 
 .settings-page.has-video-preview {
-  max-width: 1180px;
+  /* 预览展开时仍铺满内容区，不再人为限宽留白 */
+  max-width: none;
 }
 
 .page-head {
-  max-width: 860px;
+  flex: 0 0 auto;
+  width: 100%;
   margin-bottom: 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border-color);
@@ -2069,8 +2093,14 @@ onBeforeUnmount(() => {
 }
 
 .settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
+  padding-bottom: 28px;
+  scrollbar-gutter: stable;
 }
 
 /* 原型是"整页浅底 + 分区之间一条发丝线"，不是每块一个卡片盒 */
@@ -2671,8 +2701,12 @@ onBeforeUnmount(() => {
 
 @media (max-width: 767px) {
   .settings-page {
-    padding: 12px 14px calc(16px + var(--safe-bottom, 0px));
+    padding: 12px 14px 0;
     max-width: none;
+  }
+
+  .settings-body {
+    padding-bottom: calc(16px + var(--safe-bottom, 0px));
   }
 
   .page-head-row {

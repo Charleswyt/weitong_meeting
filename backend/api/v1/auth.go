@@ -90,7 +90,8 @@ type EmailSendReq struct {
 type EmailSendRes struct {
 	CooldownSeconds int    `json:"cooldownSeconds"`
 	Provider       string `json:"provider"`
-	DebugCode      string `json:"debugCode,omitempty"`
+	// DebugCode：console 通道，或配置 auth.email.exposeDebugCode=true 时回填。
+	DebugCode string `json:"debugCode,omitempty"`
 }
 
 // EmailLoginReq 邮箱验证码登录（公开端点）。

@@ -91,7 +91,7 @@
           >
             <i class="ri-shield-keyhole-line" />
             <span>加密录制</span>
-            <em v-if="state.files.length" class="ma-badge">{{ state.files.length }}</em>
+            <em v-if="recordingCards.length" class="ma-badge">{{ recordingCards.length }}</em>
           </button>
 
           <button
@@ -239,16 +239,16 @@
               </div>
             </div>
 
-            <!-- 录制文件列表 -->
-            <div v-if="state.files.length" class="ma-block">
+            <!-- 录制文件列表：画面轨合并同段麦克风；纯音频仍单独成卡 -->
+            <div v-if="recordingCards.length" class="ma-block">
               <div class="ma-block-head">
                 <span class="ma-block-title"><i class="ri-film-line" /> 云端录制文件</span>
-                <span class="ma-block-sub">{{ state.files.length }} 份</span>
+                <span class="ma-block-sub">{{ recordingCards.length }} 份</span>
               </div>
 
               <div class="ma-card-list">
                 <article
-                  v-for="f in state.files"
+                  v-for="f in recordingCards"
                   :key="f.id"
                   class="ma-rec-card"
                   :class="{ 'is-playing': playingId === f.id }"
@@ -259,7 +259,7 @@
                     </div>
                     <div class="ma-item-main">
                       <div class="ma-rec-title-row">
-                        <strong class="ma-item-title">{{ tracks[f.kind] || f.kind }}</strong>
+                        <strong class="ma-item-title">{{ cardTitle(f) }}</strong>
                         <span class="ma-owner-tag">账号 {{ f.owner }}</span>
                         <span
                           class="ma-status-tag"
@@ -286,6 +286,10 @@
                         <template v-if="f.status === 'ready'">
                           <span class="ma-sep">·</span>
                           <span>{{ formatBytes(f.bytes) }}</span>
+                          <template v-if="f.withAudio && f.kind !== 'microphone'">
+                            <span class="ma-sep">·</span>
+                            <span>含声音</span>
+                          </template>
                         </template>
                       </div>
                     </div>
@@ -296,7 +300,7 @@
                       type="button"
                       class="ma-mini-btn ma-mini-btn--primary"
                       :disabled="loadingReplay === f.id"
-                      @click="playRecording(f.id)"
+                      @click="playRecordingCard(f)"
                     >
                       <i :class="loadingReplay === f.id ? 'ri-loader-4-line ma-spin' : 'ri-play-circle-line'" />
                       <span>{{ loadingReplay === f.id ? '加载中…' : '播放回放' }}</span>
@@ -304,7 +308,7 @@
                     <button
                       type="button"
                       class="ma-mini-btn"
-                      @click="download('files/' + f.id, '会议录制-' + f.id + '.mp4')"
+                      @click="exportCard(f, false)"
                     >
                       <i class="ri-video-download-line" />
                       <span>导出水印 MP4</span>
@@ -312,7 +316,7 @@
                     <button
                       type="button"
                       class="ma-mini-btn"
-                      @click="sealedDownload(f.id)"
+                      @click="exportCard(f, true)"
                     >
                       <i class="ri-lock-2-line" />
                       <span>加密水印副本</span>
@@ -453,7 +457,26 @@
           </div>
           <button type="button" class="ma-stage-close" @click="clearPreview">关闭</button>
         </div>
-        <video :src="stageUrl" controls autoplay playsinline class="ma-stage-video" />
+        <video
+          ref="stageVideoRef"
+          :src="stageUrl"
+          controls
+          autoplay
+          playsinline
+          class="ma-stage-video"
+          @play="syncStageAudio('play')"
+          @pause="syncStageAudio('pause')"
+          @seeking="syncStageAudio('seek')"
+          @ratechange="syncStageAudio('rate')"
+          @volumechange="syncStageAudio('volume')"
+        />
+        <audio
+          v-if="stageAudioUrl"
+          ref="stageAudioRef"
+          :src="stageAudioUrl"
+          preload="auto"
+          class="ma-stage-audio"
+        />
       </div>
     </div>
   </Teleport>
@@ -509,7 +532,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue'
 import { clientPrefs, updateClientPrefs } from '@/utils/clientPrefs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { assistantRequest, jsonBody as payload, type AssistantState as State } from '@/api/assistant'
@@ -543,6 +566,9 @@ const target = computed({
 })
 const previewUrl = ref('')
 const replayUrl = ref('')
+const stageAudioUrl = ref('')
+const stageVideoRef = ref<HTMLVideoElement | null>(null)
+const stageAudioRef = ref<HTMLAudioElement | null>(null)
 const loadingReplay = ref('')
 const playingId = ref('')
 const playingLabel = ref('')
@@ -550,6 +576,59 @@ const stageUrl = computed(() => replayUrl.value || previewUrl.value)
 const stageTitle = computed(() => playingLabel.value || (replayUrl.value ? '云端回放' : '本地解密预览'))
 const refreshing = ref(false)
 const portableOpen = ref(false)
+
+type RecFile = State['files'][number]
+/** 展示卡：画面轨可挂同段麦克风；纯麦克风仍单独成卡。 */
+type RecCard = RecFile & {
+  audioId?: string
+  withAudio: boolean
+}
+
+const recordingCards = computed<RecCard[]>(() => {
+  const files = state.value?.files || []
+  if (!files.length) return []
+  const mics = files.filter((f) => f.kind === 'microphone')
+  const videos = files
+    .filter((f) => f.kind === 'camera' || f.kind === 'screen')
+    // 摄像头优先占用同段麦克风，共享屏幕次之
+    .sort((a, b) => {
+      if (a.kind === b.kind) return a.at - b.at
+      return a.kind === 'camera' ? -1 : 1
+    })
+  const usedMic = new Set<string>()
+  const cards: RecCard[] = []
+  for (const v of videos) {
+    const mic = mics.find(
+      (m) =>
+        !usedMic.has(m.id) &&
+        m.owner === v.owner &&
+        m.captureId === v.captureId,
+    )
+    if (mic) usedMic.add(mic.id)
+    const ready =
+      v.status === 'ready' && (!mic || mic.status === 'ready') ? 'ready' : v.status
+    cards.push({
+      ...v,
+      status: ready,
+      bytes: v.bytes + (mic?.bytes || 0),
+      archived: v.archived && (!mic || mic.archived),
+      audioId: mic?.id,
+      withAudio: !!mic,
+    })
+  }
+  // 未并入画面的麦克风：单独音频卡
+  for (const m of mics) {
+    if (usedMic.has(m.id)) continue
+    cards.push({ ...m, withAudio: true })
+  }
+  return cards.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+})
+
+function cardTitle(f: RecCard) {
+  const base = tracks[f.kind] || f.kind
+  if (f.kind !== 'microphone' && f.withAudio) return `${base}（含声音）`
+  return base
+}
 
 function clearPreview() {
   loadingReplay.value = ''
@@ -559,6 +638,38 @@ function clearPreview() {
   replayUrl.value = ''
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
+  if (stageAudioUrl.value) URL.revokeObjectURL(stageAudioUrl.value)
+  stageAudioUrl.value = ''
+}
+
+function syncStageAudio(kind: 'play' | 'pause' | 'seek' | 'rate' | 'volume') {
+  const video = stageVideoRef.value
+  const audio = stageAudioRef.value
+  if (!video || !audio) return
+  try {
+    if (kind === 'volume') {
+      audio.volume = video.volume
+      audio.muted = video.muted
+      return
+    }
+    if (kind === 'rate') {
+      audio.playbackRate = video.playbackRate
+      return
+    }
+    if (kind === 'seek' || Math.abs(audio.currentTime - video.currentTime) > 0.35) {
+      audio.currentTime = video.currentTime
+    }
+    if (kind === 'play') {
+      audio.volume = video.volume
+      audio.muted = video.muted
+      audio.playbackRate = video.playbackRate
+      void audio.play().catch(() => undefined)
+      return
+    }
+    if (kind === 'pause') audio.pause()
+  } catch {
+    /* 同步失败不打断画面回放 */
+  }
 }
 
 function onStageKey(e: KeyboardEvent) {
@@ -589,14 +700,22 @@ let captionPrimed = false
 function isFillerCaption(text: string) {
   let bare = (text || '').replace(/[\s，。！？、,.!?~～…·；;：:“”‘’"'（）()【】[\]\-—]+/g, '')
   if (!bare) return true
+  const onlyFiller =
+    /^(?:是的|是啊|好的|对的|嗯+|啊+|呃+|哦+|噢+|哎+|诶+|对+|好+|yeah+|yes|yep|yup|ok|okay|uh+|um+|hmm+|huh+|ah+|oh+|mm+|mhm|right)+$/i
+  if (onlyFiller.test(bare)) return true
+  // 不用单字「好/对」做前缀剥离，避免误伤「好看」等短句。
+  const fillerChunk =
+    /^(?:是的|是啊|好的|对的|嗯+|啊+|呃+|哦+|噢+|哎+|诶+|对{2,}|好{2,}|yeah+|yes|yep|yup|ok|okay|uh+|um+|hmm+|huh+|ah+|oh+|mm+|mhm|right)/i
   let guard = 0
-  while (bare && guard < 8) {
-    const next = bare.replace(/^(?:是的|是啊|好的|对的|嗯+|啊+|呃+|哦+|噢+|对|好)/, '')
-    if (next === bare) return false
+  while (bare && guard < 12) {
+    const next = bare.replace(fillerChunk, '')
+    if (next === bare) break
     bare = next
     guard++
   }
-  return bare.length === 0
+  if (!bare || bare.length <= 1) return true
+  if (/^[a-zA-Z]{1,4}$/.test(bare)) return true
+  return false
 }
 
 const shownLines = computed(() => liveLines.value.filter((s) => !isFillerCaption(s.text || '')))
@@ -1093,21 +1212,28 @@ function saveBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(u), 30000)
 }
 
-async function playRecording(id: string) {
+async function playRecordingCard(card: RecCard) {
   clearPreview()
-  loadingReplay.value = id
+  loadingReplay.value = card.id
   try {
-    const blob = await (await api('files/' + id)).blob()
-    if (alive && props.modelValue && loadingReplay.value === id) {
-      const file = state.value?.files?.find((item) => item.id === id)
-      playingLabel.value = file ? tracks[file.kind] || file.kind : '云端回放'
-      replayUrl.value = URL.createObjectURL(blob)
-      playingId.value = id
+    const videoBlob = await (await api('files/' + card.id)).blob()
+    let audioBlob: Blob | null = null
+    if (card.audioId && card.kind !== 'microphone') {
+      audioBlob = await (await api('files/' + card.audioId)).blob()
+    }
+    if (alive && props.modelValue && loadingReplay.value === card.id) {
+      playingLabel.value = cardTitle(card)
+      replayUrl.value = URL.createObjectURL(videoBlob)
+      stageAudioUrl.value = audioBlob ? URL.createObjectURL(audioBlob) : ''
+      playingId.value = card.id
+      await nextTick()
+      syncStageAudio('volume')
+      syncStageAudio('play')
     }
   } catch (e) {
     report(e)
   } finally {
-    if (loadingReplay.value === id) loadingReplay.value = ''
+    if (loadingReplay.value === card.id) loadingReplay.value = ''
   }
 }
 
@@ -1139,6 +1265,19 @@ async function sealedDownload(id: string) {
     )
 }
 
+/** 导出：画面卡顺带导出同段音频；纯音频卡只导自身。 */
+async function exportCard(card: RecCard, sealed: boolean) {
+  if (sealed) {
+    await sealedDownload(card.id)
+    if (card.audioId && card.kind !== 'microphone') await sealedDownload(card.audioId)
+    return
+  }
+  await download('files/' + card.id, '会议录制-' + card.id + '.mp4')
+  if (card.audioId && card.kind !== 'microphone') {
+    await download('files/' + card.audioId, '会议录制-' + card.audioId + '-audio.mp4')
+  }
+}
+
 async function localFile(e: Event, open: boolean) {
   const f = filesOf(e)[0]
   if (!f) return
@@ -1156,6 +1295,7 @@ async function localFile(e: Event, open: boolean) {
 
 let pollTick = 0
 let refreshInflight = false
+// 基准 1.2s：字幕热路径约 1.2s，面板打开约 2.4s，闲置约 9.6s —— 降低低端机 HTTP 风暴
 const timer = setInterval(() => {
   if (leaving || !alive || refreshInflight) return
   if (!props.modelValue && !props.inMeeting) return
@@ -1163,17 +1303,17 @@ const timer = setInterval(() => {
   const hot = props.modelValue || live
   pollTick++
   if (live) {
-    /* 字幕开着时 0.4 秒取一次，避免结果已经出来还在队列里干等 */
-  } else if (!hot && state.value && pollTick % 16 !== 0) {
+    /* 字幕开着时每拍取一次 */
+  } else if (!hot && state.value && pollTick % 8 !== 0) {
     return
-  } else if (hot && !live && pollTick % 4 !== 0) {
+  } else if (hot && !live && pollTick % 2 !== 0) {
     return
   }
   refreshInflight = true
   void refresh().finally(() => {
     refreshInflight = false
   })
-}, 400)
+}, 1200)
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onStageKey)
@@ -1903,6 +2043,9 @@ onBeforeUnmount(() => {
   width: 100%;
   max-height: calc(100vh - 140px);
   background: #000;
+}
+.ma-stage-audio {
+  display: none;
 }
 
 /* ── Portable Local Encryption Card ── */

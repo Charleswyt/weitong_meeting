@@ -1,11 +1,11 @@
 <template>
-  <div class="login-page">
+  <div
+    class="login-page"
+    @pointerdown.once="onLoginInteractOnce"
+    @keydown.once="onLoginInteractOnce"
+  >
     <div class="login-top-actions">
-      <button
-        class="login-icon-btn"
-        title="设置"
-        @click="settingsOpen = true"
-      >
+      <button class="login-icon-btn" title="设置" @click="settingsOpen = true">
         <i class="ri-settings-3-line" />
       </button>
       <button
@@ -29,7 +29,7 @@
           <img :src="appIcon" alt="卫通会议" width="64" height="64" />
         </div>
         <div class="brand-title">卫通会议</div>
-        <div class="brand-slogan">跨站协同 · 高效沟通</div>
+        <div class="brand-slogan">跨域协同 · 高效沟通</div>
       </div>
 
       <div class="login-form" :class="{ 'login-form--enter': formEnter }">
@@ -70,10 +70,22 @@
                   {{ codeBtnLabel }}
                 </button>
               </div>
+              <div v-if="debugCodeHint" class="login-debug-code">
+                <span>开发通道验证码</span>
+                <code>{{ debugCodeHint }}</code>
+                <button
+                  type="button"
+                  class="login-debug-code-copy"
+                  @click="copyDebugCode"
+                >
+                  <i class="ri-file-copy-line" aria-hidden="true" />复制
+                </button>
+              </div>
             </div>
             <div class="form-row">
               <label class="checkbox-label"
-                ><input type="checkbox" v-model="rememberPhone" /> 记住账号</label
+                ><input type="checkbox" v-model="rememberPhone" />
+                记住账号</label
               >
             </div>
           </template>
@@ -99,6 +111,15 @@
                   @keyup.enter="onPrimary"
                 />
                 <button
+                  v-if="debugCodeHint"
+                  type="button"
+                  class="btn-copy-code"
+                  title="一键复制验证码"
+                  @click="copyDebugCode"
+                >
+                  <i class="ri-file-copy-line" aria-hidden="true" />复制
+                </button>
+                <button
                   type="button"
                   class="btn-send-code"
                   :disabled="codeCooldowning > 0 || sendingCode"
@@ -107,10 +128,22 @@
                   {{ codeBtnLabel }}
                 </button>
               </div>
+              <div v-if="debugCodeHint" class="login-debug-code">
+                <span>联调验证码</span>
+                <code>{{ debugCodeHint }}</code>
+                <button
+                  type="button"
+                  class="login-debug-code-copy"
+                  @click="copyDebugCode"
+                >
+                  <i class="ri-file-copy-line" aria-hidden="true" />复制
+                </button>
+              </div>
             </div>
             <div class="form-row">
               <label class="checkbox-label"
-                ><input type="checkbox" v-model="rememberEmail" /> 记住账号</label
+                ><input type="checkbox" v-model="rememberEmail" />
+                记住账号</label
               >
             </div>
           </template>
@@ -177,6 +210,17 @@
                   {{ codeBtnLabel }}
                 </button>
               </div>
+              <div v-if="debugCodeHint" class="login-debug-code">
+                <span>开发通道验证码</span>
+                <code>{{ debugCodeHint }}</code>
+                <button
+                  type="button"
+                  class="login-debug-code-copy"
+                  @click="copyDebugCode"
+                >
+                  <i class="ri-file-copy-line" aria-hidden="true" />复制
+                </button>
+              </div>
             </div>
             <div class="form-group">
               <label>新密码</label>
@@ -235,7 +279,7 @@
 
     <div class="login-footer">
       <p class="login-footer-support">
-        Supported by 卫通边云协同架构 · 卫星应用创新研究院
+        Powered by 卫通边云协同架构 · 卫星应用创新研究院
       </p>
       <p class="login-footer-links">
         <a href="#" @click.prevent="openLegal('terms')">服务协议</a>
@@ -255,7 +299,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { ApiError } from "@/utils/request";
@@ -267,13 +318,33 @@ import type { LegalDocId } from "@/data/legal";
 import LoginSettingsDialog from "@/components/dialogs/LoginSettingsDialog.vue";
 import LegalDocDialog from "@/components/dialogs/LegalDocDialog.vue";
 import VersionDialog from "@/components/dialogs/VersionDialog.vue";
+import {
+  peekPendingJoin,
+  rememberPendingJoin,
+  resolvePostLoginPath,
+} from "@/utils/joinFlow";
+import { copyText, readClipboardText } from "@/utils/clipboard";
 
 const router = useRouter();
 const route = useRoute();
 function afterLogin() {
-  const path = route.query.meeting;
-  return typeof path === "string" && /^\/meeting\/pre\/(?:no\/)?[0-9]{1,20}$/.test(path) ? path : "/";
+  return resolvePostLoginPath(route.query.meeting);
 }
+
+/** 登录页只读一次剪贴板（需用户手势）；能解析出会议号就记入 pending，登录后自动进预检。 */
+let joinClipboardTried = false;
+async function absorbClipboardJoinOnce() {
+  if (joinClipboardTried) return;
+  joinClipboardTried = true;
+  if (peekPendingJoin()) return;
+  const text = await readClipboardText();
+  if (text) rememberPendingJoin(text);
+}
+
+function onLoginInteractOnce() {
+  void absorbClipboardJoinOnce();
+}
+
 const userStore = useUserStore();
 const appStore = useAppStore();
 const loading = ref(false);
@@ -308,7 +379,45 @@ const resetForm = reactive({
 });
 const sendingCode = ref(false);
 const codeCooldowning = ref(0);
+/** 开发通道返回的明文验证码；正式发信通道不会出现 */
+const debugCodeHint = ref("");
 let cooldownTimer: ReturnType<typeof setInterval> | null = null;
+
+watch(mode, () => {
+  debugCodeHint.value = "";
+});
+
+/** 只保留数字（含全角→半角），避免粘贴进空格/换行导致「验证码错误」 */
+function normalizeOtpInput(raw: string): string {
+  return String(raw || "")
+    .replace(/[０-９]/g, (ch) =>
+      String.fromCharCode(ch.charCodeAt(0) - 0xff10 + 0x30),
+    )
+    .replace(/\D/g, "");
+}
+
+function rememberDebugCode(code: string | undefined) {
+  const value = normalizeOtpInput(String(code || ""));
+  // 必须是 4～8 位数字才展示；绝不自动写入输入框，避免覆盖用户从邮箱粘贴的码
+  if (value.length < 4 || value.length > 8) {
+    debugCodeHint.value = "";
+    return false;
+  }
+  debugCodeHint.value = value;
+  return true;
+}
+
+async function copyDebugCode() {
+  const code = debugCodeHint.value;
+  if (!code) return;
+  if (await copyText(code)) {
+    // 复制成功时同步填入输入框，保证「一键复制」后可直接登录
+    if (mode.value === "email") emailForm.code = code;
+    else if (mode.value === "phone") phoneForm.code = code;
+    else if (mode.value === "reset") resetForm.code = code;
+    ElMessage.success("验证码已复制");
+  } else ElMessage.warning("复制失败，请手动选择验证码");
+}
 
 const titleText = computed(() => {
   if (mode.value === "reset") return "找回密码";
@@ -353,6 +462,10 @@ function clearCooldown() {
 }
 
 onMounted(() => {
+  if (typeof route.query.meeting === "string") {
+    rememberPendingJoin(route.query.meeting);
+  }
+  // 剪贴板读取多数环境要求用户手势，挂载时不读；首次点击/按键时解析一次。
   window.setTimeout(() => {
     formEnter.value = false;
   }, 900);
@@ -392,8 +505,8 @@ async function sendCode(purpose: "login" | "reset") {
   try {
     const res = await authApi.sendSmsCode(mobile, purpose);
     startCooldown(res.cooldownSeconds || 60);
-    if (res.debugCode) {
-      ElMessage.success(`验证码已生成（开发通道）：${res.debugCode}`);
+    if (rememberDebugCode(res.debugCode)) {
+      ElMessage.success("验证码已生成（开发通道），可一键复制");
     } else {
       ElMessage.success("验证码已发送，请查收短信");
     }
@@ -417,8 +530,8 @@ async function sendEmailCode(purpose: "login" | "reset") {
   try {
     const res = await authApi.sendEmailCode(email, purpose);
     startCooldown(res.cooldownSeconds || 60);
-    if (res.debugCode) {
-      ElMessage.success(`验证码已生成（开发通道）：${res.debugCode}`);
+    if (rememberDebugCode(res.debugCode)) {
+      ElMessage.success("验证码已生成（开发通道），可一键复制");
     } else {
       ElMessage.success("验证码已发送，请查收邮箱");
     }
@@ -454,13 +567,15 @@ function persistRemembered(
 async function handlePhoneLogin() {
   const mobile = phoneForm.mobile.trim();
   if (!assertMobile(mobile)) return;
-  if (!phoneForm.code.trim()) {
+  const code = normalizeOtpInput(phoneForm.code);
+  phoneForm.code = code;
+  if (!code) {
     ElMessage.warning("请输入验证码");
     return;
   }
   loading.value = true;
   try {
-    await userStore.loginBySms(mobile, phoneForm.code.trim());
+    await userStore.loginBySms(mobile, code);
     persistRemembered("rememberedMobile", mobile, rememberPhone.value);
     ElMessage.success("登录成功");
     if (userStore.linkSynced === false) {
@@ -480,13 +595,15 @@ async function handlePhoneLogin() {
 async function handleEmailLogin() {
   const email = emailForm.email.trim();
   if (!assertEmail(email)) return;
-  if (!emailForm.code.trim()) {
+  const code = normalizeOtpInput(emailForm.code);
+  emailForm.code = code;
+  if (!code) {
     ElMessage.warning("请输入验证码");
     return;
   }
   loading.value = true;
   try {
-    await userStore.loginByEmail(email, emailForm.code.trim());
+    await userStore.loginByEmail(email, code);
     persistRemembered("rememberedEmail", email, rememberEmail.value);
     ElMessage.success("登录成功");
     if (userStore.linkSynced === false) {
@@ -506,7 +623,9 @@ async function handleEmailLogin() {
 async function handleReset() {
   const mobile = resetForm.mobile.trim();
   if (!assertMobile(mobile)) return;
-  if (!resetForm.code.trim()) {
+  const code = normalizeOtpInput(resetForm.code);
+  resetForm.code = code;
+  if (!code) {
     ElMessage.warning("请输入验证码");
     return;
   }
@@ -520,11 +639,7 @@ async function handleReset() {
   }
   loading.value = true;
   try {
-    await authApi.resetPasswordBySms(
-      mobile,
-      resetForm.code.trim(),
-      resetForm.password,
-    );
+    await authApi.resetPasswordBySms(mobile, code, resetForm.password);
     ElMessage.success("密码已重置，请使用新密码登录");
     mode.value = "password";
   } catch (err) {
@@ -564,37 +679,57 @@ async function handleLogin() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* 顶对齐 + 有上限的顶垫：书签栏时给图标留位；F11 全屏不再被 center 顶出大块空白 */
+  /* 顶区留给设置/主题；中间 stage 弹性居中；页脚占流底部 —— 一屏装下不出现滑动条 */
   justify-content: flex-start;
   height: 100vh;
   height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
   width: 100%;
   position: relative;
   overflow-x: hidden;
+  /* 内容一屏能放下时不出现滑条；稍溢出时用 auto，避免矮屏裁切登录按钮/页脚 */
   overflow-y: auto;
   padding-top: calc(
-    max(12px, var(--safe-top, 0px)) + 44px + clamp(4px, 2.5vh, 28px)
+    max(12px, var(--safe-top, 0px)) + 44px + clamp(2px, 1.5vh, 16px)
   );
   padding-right: var(--safe-right, 0);
-  padding-bottom: max(16px, var(--safe-bottom, 0px));
+  padding-bottom: max(12px, var(--safe-bottom, 0px));
   padding-left: var(--safe-left, 0);
   box-sizing: border-box;
+  scrollbar-gutter: stable;
+}
+
+@media (min-width: 768px) and (min-height: 820px) {
+  /* 常见 PC 全屏：内容装得下时隐藏滑槽占位，视觉上无滑动条 */
+  .login-page {
+    overflow-y: hidden;
+    scrollbar-gutter: auto;
+  }
+  .login-page:has(.login-debug-code) {
+    overflow-y: auto;
+  }
 }
 
 @media (max-height: 820px) {
   .login-page {
-    padding-top: calc(max(10px, var(--safe-top, 0px)) + 44px + 6px);
+    padding-top: calc(max(10px, var(--safe-top, 0px)) + 44px + 4px);
   }
 }
 
 @media (max-width: 767px) {
   .login-page {
     padding-top: calc(max(12px, var(--safe-top, 0px)) + 48px + 8px);
+    /* 给表单留底空，避免被键盘/底部安全区顶住；页脚在手机上挤占可视区，直接收起 */
+    padding-bottom: max(24px, var(--safe-bottom, 0px));
+    overflow-y: auto;
   }
 
   :deep(.login-stage) {
     width: min(100%, 420px);
     padding: 0 20px 24px;
+    flex: 0 0 auto;
+    justify-content: flex-start;
   }
 
   :deep(.login-form) {
@@ -602,6 +737,18 @@ async function handleLogin() {
   }
 
   :deep(.theme-label) {
+    display: none;
+  }
+
+  :deep(.login-footer),
+  .login-footer {
+    display: none;
+  }
+}
+
+@media (max-height: 720px) {
+  :deep(.login-footer),
+  .login-footer {
     display: none;
   }
 }

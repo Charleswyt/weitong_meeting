@@ -1,3 +1,13 @@
+/** 读剪贴板纯文本；无权限 / 非安全上下文 / 拒绝时返回空串。 */
+export async function readClipboardText(): Promise<string> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) return ''
+  try {
+    return String((await navigator.clipboard.readText()) || '')
+  } catch {
+    return ''
+  }
+}
+
 /**
  * 写入剪贴板。优先 Clipboard API；在 http / 权限被拒 / 非安全上下文时回退到
  * 选中隐藏 textarea + execCommand('copy')，避免只甩「请手动复制」。

@@ -119,6 +119,8 @@ type Room struct {
 	// talk 是语音对讲话权，由 ApplyTalk 读写。
 	talk   TalkFloor
 	talkMu sync.Mutex
+	// launchKind：voice 才启用话权开麦门控；其它类型恒放行（与 AllowsMic 注释一致）。
+	launchKind string
 	// hands 是当前举着手的人，participantId → 本系统用户。离开时放下。
 	hands   map[string]int64
 	handsMu sync.Mutex

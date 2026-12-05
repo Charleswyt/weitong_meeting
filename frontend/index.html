@@ -5,13 +5,22 @@
     <link rel="icon" type="image/png" href="/icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=0.8, maximum-scale=1.5, viewport-fit=cover" />
     <title>卫通会议</title>
+    <!-- 首帧即登录页同款底色，避免刷新时白屏 +「加载中」字样闪一下 -->
+    <style>
+      html, body {
+        margin: 0;
+        height: 100%;
+        background:
+          radial-gradient(ellipse 70% 55% at 15% 20%, rgba(0, 180, 255, 0.18) 0%, transparent 55%),
+          radial-gradient(ellipse 55% 45% at 88% 82%, rgba(22, 93, 255, 0.28) 0%, transparent 50%),
+          linear-gradient(145deg, #07101f 0%, #0f2748 38%, #165dff 100%);
+        background-color: #0f2748;
+      }
+      #app { min-height: 100%; }
+    </style>
   </head>
   <body>
-    <!-- 启动要先问一次后端"这台免不免登录"（见 src/main.ts），这一行是等待期间的交代；
-         Vue 挂载时会把它整段换掉。没有它，后端起得慢时用户看到的是纯白屏，像页面死了。 -->
-    <div id="app">
-      <p style="margin: 40vh auto 0; text-align: center; color: #86909c; font: 14px/1.6 system-ui, sans-serif">正在进入会议服务…</p>
-    </div>
+    <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

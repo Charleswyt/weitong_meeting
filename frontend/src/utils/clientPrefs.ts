@@ -5,6 +5,7 @@ import {
   type ClientPrefsVo,
   type VideoDeliveryPref,
 } from '@/api/settings'
+import { shouldSkipGpuFx } from '@/utils/deviceCapability'
 
 // 个人偏好的唯一真源在后端 user_client_pref；这里只是本页会话内的内存副本，
 // 让音量、画质增强这类同步读取的调用点不必每次都 await。
@@ -15,7 +16,8 @@ function defaults(): ClientPrefsVo {
     targetBitrateKbps: 300,
   }
   return {
-    videoEnhance: true,
+    // 默认关闭：低端机上画质增强持续吃 GPU；用户可在设置里手动打开
+    videoEnhance: false,
     speakerVolume: 80,
     captionLanguage: 'zh',
     cameraDelivery: { ...delivery },
@@ -48,6 +50,8 @@ export function loadClientPrefs(force = false): Promise<void> {
     .then((res) => {
       if (res.data && (localStorage.getItem('weitong.token') || '') === session) {
         Object.assign(clientPrefs, res.data)
+        // 低端机会话内强制关画质增强，不写回账号，避免拖垮会中
+        if (shouldSkipGpuFx()) clientPrefs.videoEnhance = false
         loadedFor = session
         emit()
       }

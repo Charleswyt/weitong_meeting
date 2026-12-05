@@ -8,8 +8,6 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/gogf/gf/v2/frame/g"
 
@@ -23,31 +21,31 @@ import (
 
 var emailRE = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
 
-// EmailAuthService 邮箱验证码登录。OTP 进程内存，与短信通道彼此独立。
+// EmailAuthService 邮箱验证码登录。OTP 落 auth_otp，与短信通道按 channel 隔离。
 type EmailAuthService struct {
-	auth     *AuthService
-	provider email.Provider
-	mu       sync.Mutex
-	otps     map[string]*otpEntry // key = purpose + ":" + email
+	auth            *AuthService
+	provider        email.Provider
+	exposeDebugCode bool
 }
 
-func NewEmailAuthService(auth *AuthService, provider email.Provider) *EmailAuthService {
+func NewEmailAuthService(auth *AuthService, provider email.Provider, exposeDebugCode bool) *EmailAuthService {
 	return &EmailAuthService{
-		auth:     auth,
-		provider: provider,
-		otps:     make(map[string]*otpEntry),
+		auth:            auth,
+		provider:        provider,
+		exposeDebugCode: exposeDebugCode,
 	}
 }
 
 func LoadEmailConfig(ctx context.Context) email.Config {
 	return email.Config{
-		Provider:     g.Cfg().MustGet(ctx, "auth.email.provider", "console").String(),
-		From:         g.Cfg().MustGet(ctx, "auth.email.from", "").String(),
-		Subject:      g.Cfg().MustGet(ctx, "auth.email.subject", "卫通会议登录验证码").String(),
-		SMTPHost:     g.Cfg().MustGet(ctx, "auth.email.smtp.host", "smtp.126.com").String(),
-		SMTPPort:     g.Cfg().MustGet(ctx, "auth.email.smtp.port", 465).Int(),
-		SMTPUser:     g.Cfg().MustGet(ctx, "auth.email.smtp.user", "").String(),
-		SMTPPassword: g.Cfg().MustGet(ctx, "auth.email.smtp.password", "").String(),
+		Provider:        g.Cfg().MustGet(ctx, "auth.email.provider", "console").String(),
+		From:            g.Cfg().MustGet(ctx, "auth.email.from", "").String(),
+		Subject:         g.Cfg().MustGet(ctx, "auth.email.subject", "卫通会议登录验证码").String(),
+		ExposeDebugCode: g.Cfg().MustGet(ctx, "auth.email.exposeDebugCode", false).Bool(),
+		SMTPHost:        g.Cfg().MustGet(ctx, "auth.email.smtp.host", "smtp.126.com").String(),
+		SMTPPort:        g.Cfg().MustGet(ctx, "auth.email.smtp.port", 465).Int(),
+		SMTPUser:        g.Cfg().MustGet(ctx, "auth.email.smtp.user", "").String(),
+		SMTPPassword:    g.Cfg().MustGet(ctx, "auth.email.smtp.password", "").String(),
 	}
 }
 
@@ -116,67 +114,66 @@ func (s *EmailAuthService) Send(ctx context.Context, rawEmail, purpose string) (
 		return nil, errs.Bizf("账号已禁用")
 	}
 
-	key := otpKey(purpose, addr)
-	s.mu.Lock()
-	if cur := s.otps[key]; cur != nil && time.Since(cur.sentAt) < otpCooldown {
-		left := int(otpCooldown.Seconds()) - int(time.Since(cur.sentAt).Seconds())
-		if left < 1 {
-			left = 1
-		}
-		s.mu.Unlock()
-		return nil, errs.Bizf("发送过于频繁，请 %d 秒后再试", left)
+	wait, err := otpClaimSend(ctx, "email", purpose, addr, otpCooldown)
+	if err != nil {
+		return nil, err
 	}
-	s.mu.Unlock()
+	if wait > 0 {
+		return nil, errs.Bizf("发送过于频繁，请 %d 秒后再试", wait)
+	}
 
 	code, err := genEmailCode()
 	if err != nil {
+		otpAbortClaim(ctx, "email", purpose, addr)
 		return nil, fmt.Errorf("生成验证码失败: %w", err)
 	}
 	if err := s.provider.SendCode(ctx, addr, code, purpose); err != nil {
+		otpAbortClaim(ctx, "email", purpose, addr)
 		g.Log().Warningf(ctx, "邮件发送失败 provider=%s to=%s: %v", s.provider.Name(), addr, err)
 		return nil, errs.Bizf("验证码发送失败，请稍后再试")
 	}
-
-	now := time.Now()
-	s.mu.Lock()
-	s.otps[key] = &otpEntry{
-		code:      code,
-		purpose:   purpose,
-		expiresAt: now.Add(otpTTL),
-		sentAt:    now,
-		tries:     0,
+	if err := otpCommitCode(ctx, "email", purpose, addr, code); err != nil {
+		return nil, fmt.Errorf("保存验证码失败: %w", err)
 	}
-	s.mu.Unlock()
 
 	res := &EmailSendResult{
 		CooldownSeconds: int(otpCooldown.Seconds()),
-		Provider:       s.provider.Name(),
+		Provider:        s.provider.Name(),
 	}
-	if s.provider.Name() == "console" {
+	// console 通道或显式开启 exposeDebugCode 时回填，供登录页一键复制。
+	if s.provider.Name() == "console" || s.exposeDebugCode {
 		res.DebugCode = code
 	}
 	return res, nil
 }
 
-func (s *EmailAuthService) consume(purpose, addr, code string) error {
-	key := otpKey(purpose, addr)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cur := s.otps[key]
-	if cur == nil || time.Now().After(cur.expiresAt) {
-		delete(s.otps, key)
+func normalizeOtpCode(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r >= '０' && r <= '９':
+			b.WriteRune(r - '０' + '0')
+		}
+	}
+	return b.String()
+}
+
+func (s *EmailAuthService) consume(ctx context.Context, purpose, addr, code string) error {
+	switch err := otpConsume(ctx, "email", purpose, addr, code); {
+	case err == nil:
+		return nil
+	case err.Error() == "expired":
 		return errs.Bizf("验证码无效或已过期")
-	}
-	cur.tries++
-	if cur.tries > otpMaxTries {
-		delete(s.otps, key)
+	case err.Error() == "too_many":
 		return errs.Bizf("验证码错误次数过多，请重新获取")
-	}
-	if cur.code != strings.TrimSpace(code) {
+	case err.Error() == "mismatch":
 		return errs.Bizf("验证码错误")
+	default:
+		return fmt.Errorf("校验验证码失败: %w", err)
 	}
-	delete(s.otps, key)
-	return nil
 }
 
 // EmailLoginOpts 控制首登建号形态（已有账号时忽略）。
@@ -194,7 +191,7 @@ func (s *EmailAuthService) Login(ctx context.Context, rawEmail, code string, opt
 		return nil, errs.Bizf("请输入验证码")
 	}
 	// 先核销验证码再建号：错码不得留下半成品账号。
-	if err := s.consume("login", addr, code); err != nil {
+	if err := s.consume(ctx, "login", addr, code); err != nil {
 		return nil, err
 	}
 	user, err := s.findUserByEmail(ctx, addr)

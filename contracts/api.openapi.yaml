@@ -275,7 +275,7 @@ components:
     MeetingListParams:
       type: object
       description: GET /meetings/list 查询参数（§3 分页；§6.3:264）
-      x-source: backend/api/v1/meeting.go:9-17
+      x-source: backend/api/v1/meeting.go:9-27
       properties:
         pageNum: { type: integer, x-source: meeting.go:11 }
         pageSize: { type: integer, x-source: meeting.go:12 }
@@ -283,6 +283,12 @@ components:
         isAsc: { type: string, x-source: meeting.go:14 }
         status: { type: string, x-source: meeting.go:15 }
         keyword: { type: string, x-source: meeting.go:16 }
+        kind: { type: string, description: 'quick/scheduled/share/voice；空=不限', x-source: meeting.go:18 }
+        startFrom: { type: string, description: '业务日 YYYY-MM-DD', x-source: meeting.go:20 }
+        startTo: { type: string, description: '业务日 YYYY-MM-DD', x-source: meeting.go:21 }
+        durationBucket: { type: string, description: 'lt15/15to30/30to60/gt60', x-source: meeting.go:23 }
+        hasRecording: { type: boolean, description: true=仅有可回放录制, x-source: meeting.go:25 }
+        hasMinutes: { type: boolean, description: true=仅有纪要, x-source: meeting.go:27 }
 
     # MeetingStateVo 及子结构（真源 internal/model/meeting_state.go，出口 controller/meeting State→buildState）
     MeetingStateVo:

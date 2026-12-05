@@ -111,7 +111,12 @@
             :disabled="deviceBusy"
             @click="openDeviceAuth"
           >
-            {{ deviceBusy ? "检测中" : deviceChecked ? "重新检测" : "检测" }}
+            <i
+              class="device-check-ic"
+              :class="deviceBusy ? 'ri-loader-4-line' : 'ri-device-line'"
+              aria-hidden="true"
+            />
+            {{ deviceBusy ? "检测中" : "检测" }}
           </button>
         </div>
         <div class="device-row">
@@ -148,7 +153,7 @@
 
       <div v-else class="device-status">
         <div class="device-status-title">
-          <i class="ri-vidicon-line" /> 会议信息
+          <i class="ri-information-line" /> 会议信息
         </div>
         <div class="device-row">
           <span class="device-label">会议号</span>
@@ -229,7 +234,11 @@
 
     <main class="main-content">
       <button
-        v-if="meetingStore.inMeeting && route.name !== 'InMeeting'"
+        v-if="
+          meetingStore.inMeeting &&
+          route.name !== 'InMeeting' &&
+          !awayBannerHidden
+        "
         type="button"
         class="return-meeting-banner"
         :class="{ 'is-expiring': awayExpiring }"
@@ -240,6 +249,9 @@
           正在会议中{{ meetingStore.title ? `：${meetingStore.title}` : "" }}
           <span class="return-meeting-meta">
             · 在会 {{ meetingStore.participants.length }} 人
+            <template v-if="activeSpeakerLabel">
+              · 发言中 {{ activeSpeakerLabel }}</template
+            >
             <template v-if="awayExpiring">
               · 即将离开会议 {{ awayRemainText }}</template
             >
@@ -248,9 +260,10 @@
             >
           </span>
         </span>
-        <span class="return-meeting-cta"
-          >返回会议 <i class="ri-arrow-right-s-line"
-        /></span>
+        <span class="return-meeting-cta">
+          <i class="ri-arrow-go-back-line" />
+          返回会议
+        </span>
       </button>
       <div v-if="!userStore.linkSynced" class="link-sync-banner">
         <i class="ri-error-warning-line" />
@@ -403,6 +416,9 @@ const appStore = useAppStore();
 const meetingStore = useMeetingStore();
 const composeStore = useComposeStore();
 const { isTablet, isDesktop, isAppShell, fold } = useViewport();
+const activeSpeakerLabel = computed(() =>
+  meetingStore.inMeeting ? meetingStore.activeSpeakerName || "" : "",
+);
 
 /** 会中页全屏沉浸：不占顶栏/底栏/侧栏，把可视高度全给画面与主控。 */
 const immersiveMeeting = computed(
@@ -569,11 +585,14 @@ onBeforeUnmount(() => {
 });
 
 const awayStartMs = ref(0);
+/** 到点立刻藏横幅，避免 leave() 异步空窗里闪回绿色「离开画面 05:00」。 */
+const awayBannerHidden = ref(false);
 
 watch(
   isAwayFromMeeting,
   (away) => {
     awayStartMs.value = away ? Date.now() : 0;
+    if (away) awayBannerHidden.value = false;
   },
   { immediate: true },
 );
@@ -592,9 +611,9 @@ const awayDurationText = computed(() => {
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 });
 
-// 离开会中页会断开这条连接。服务端约 30 秒收不到连接就收回本端会话，
-// 再点「返回会议」进的是已经不在的会议室。这 30 秒横幅变红并倒计时，到点离会、横幅消失。
-const AWAY_LIMIT_SEC = 30;
+// 离开会中页约 5 分钟后收回本端会话；前 4 分半绿色显示已离开时长，
+// 最后 30 秒变红并倒计时，到点离会。横幅先藏再 leave，避免闪回绿色。
+const AWAY_LIMIT_SEC = 5 * 60;
 const AWAY_WARN_SEC = 30;
 
 const awaySeconds = computed(() => {
@@ -606,8 +625,8 @@ const awaySeconds = computed(() => {
 const awayExpiring = computed(
   () =>
     isAwayFromMeeting.value &&
-    awaySeconds.value >= AWAY_LIMIT_SEC - AWAY_WARN_SEC &&
-    awaySeconds.value < AWAY_LIMIT_SEC,
+    !awayBannerHidden.value &&
+    awaySeconds.value >= AWAY_LIMIT_SEC - AWAY_WARN_SEC,
 );
 
 const awayRemainText = computed(() => {
@@ -620,6 +639,7 @@ let awayClosing = false;
 watch(awaySeconds, (sec) => {
   if (!isAwayFromMeeting.value || sec < AWAY_LIMIT_SEC || awayClosing) return;
   awayClosing = true;
+  awayBannerHidden.value = true;
   void meetingStore.leave().finally(() => {
     awayClosing = false;
   });
@@ -725,7 +745,7 @@ const menus = computed(() => {
         ? `/meeting/${meetingStore.meetingId}`
         : "/meeting-empty",
       active: ["/meeting/*", "/meeting-empty"],
-      icon: "ri-vidicon-line",
+      icon: "ri-group-line",
       label: "卫通会议",
       short: "会议",
       badge: meetingStore.inMeeting ? "已入会" : "",
@@ -1105,8 +1125,11 @@ async function onUserCommand(cmd: string) {
   cursor: not-allowed;
 }
 
-/* 「重新检测」键：颜色全部取既有 token，不引新色值（第 20 项的口径纪律） */
+/* 设备「检测」键：颜色全部取既有 token，不引新色值（第 20 项的口径纪律） */
 .device-check-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 1px solid var(--border-color);
   background: transparent;
   color: var(--text-secondary);
@@ -1115,6 +1138,18 @@ async function onUserCommand(cmd: string) {
   padding: 3px 8px;
   border-radius: 4px;
   cursor: pointer;
+}
+.device-check-ic {
+  font-size: 13px;
+  line-height: 1;
+}
+.device-check-btn:disabled .device-check-ic.ri-loader-4-line {
+  animation: device-check-spin 0.8s linear infinite;
+}
+@keyframes device-check-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .device-check-btn:hover:not(:disabled) {
   color: var(--primary-text);
@@ -1285,18 +1320,26 @@ async function onUserCommand(cmd: string) {
   min-height: 0;
 }
 
-/* 首页与会中页：外层不滚，画面自适应视口且底部控制栏置底 */
+/* 首页/会中/设置/所有会议/录制：外层不滚；顶栏固定，正文自己滚 */
 .content-scroll:has(> .home-page),
 .content-scroll:has(> .m-app-home),
-.content-scroll:has(> .im-root) {
+.content-scroll:has(> .im-root),
+.content-scroll:has(> .settings-page),
+.content-scroll:has(> .am-page),
+.content-scroll:has(> .rec-page) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* 稳定 gutter 会在 PC 首页右侧留出一条空白/滑槽，这里关掉 */
+  scrollbar-gutter: auto;
   padding: 0;
 }
 .content-scroll:has(> .home-page) > .home-page,
 .content-scroll:has(> .m-app-home) > .m-app-home,
-.content-scroll:has(> .im-root) > .im-root {
+.content-scroll:has(> .im-root) > .im-root,
+.content-scroll:has(> .settings-page) > .settings-page,
+.content-scroll:has(> .am-page) > .am-page,
+.content-scroll:has(> .rec-page) > .rec-page {
   flex: 1;
   min-height: 0;
 }

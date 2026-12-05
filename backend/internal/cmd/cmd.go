@@ -81,6 +81,7 @@ var Main = gcmd.Command{
 		ensureMeetingEndReasonColumn(ctx)
 		ensureMeetingPasswordColumn(ctx)
 		ensureInterviewAccountTable(ctx)
+		service.EnsureAuthOtpTable(ctx)
 		ensureFollowupTable(ctx)
 		ensureUserLoginAuditTable(ctx)
 		ensureClientPrefTables(ctx)
@@ -123,9 +124,14 @@ var Main = gcmd.Command{
 		smsProvider := sms.New(service.LoadSmsConfig(ctx))
 		smsAuthSvc := service.NewSmsAuthService(authSvc, smsProvider)
 		glog.Infof(ctx, "短信通道: %s", smsProvider.Name())
-		emailProvider := email.New(service.LoadEmailConfig(ctx))
-		emailAuthSvc := service.NewEmailAuthService(authSvc, emailProvider)
-		glog.Infof(ctx, "邮件通道: %s", emailProvider.Name())
+		emailCfg := service.LoadEmailConfig(ctx)
+		emailProvider := email.New(emailCfg)
+		emailAuthSvc := service.NewEmailAuthService(authSvc, emailProvider, emailCfg.ExposeDebugCode)
+		if emailCfg.ExposeDebugCode {
+			glog.Infof(ctx, "邮件通道: %s（已开启 exposeDebugCode，响应会带回验证码）", emailProvider.Name())
+		} else {
+			glog.Infof(ctx, "邮件通道: %s", emailProvider.Name())
+		}
 
 		authCtrl := auth.New(authSvc, smsAuthSvc, emailAuthSvc, dictSvc, sm2LoginSvc)
 		meetingCtrl := meeting.New(meetingSvc, authSvc, userSvc, dictSvc, adapter, registry, websocket.DefaultHub)

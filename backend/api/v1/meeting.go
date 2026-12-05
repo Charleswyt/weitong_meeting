@@ -14,6 +14,17 @@ type MeetingListReq struct {
 	IsAsc         string `json:"isAsc"`
 	Status        string `json:"status"`
 	Keyword       string `json:"keyword"`
+	// Kind：quick/scheduled/share/voice；空=不限
+	Kind string `json:"kind"`
+	// StartFrom/StartTo：业务日 YYYY-MM-DD，按开始时刻落日过滤
+	StartFrom string `json:"startFrom"`
+	StartTo   string `json:"startTo"`
+	// DurationBucket：lt15 / 15to30 / 30to60 / gt60；空=不限
+	DurationBucket string `json:"durationBucket"`
+	// HasRecording：true=仅有可回放录制；省略=不限
+	HasRecording *bool `json:"hasRecording"`
+	// HasMinutes：true=仅有纪要；省略=不限（产品未接纪要时结果恒空）
+	HasMinutes *bool `json:"hasMinutes"`
 }
 
 type MeetingListRes struct {

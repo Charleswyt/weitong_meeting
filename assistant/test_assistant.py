@@ -104,8 +104,12 @@ class Features(unittest.TestCase):
         self.assertTrue(is_backchannel("是的"))
         self.assertTrue(is_backchannel("嗯，是的。是的"))
         self.assertTrue(is_backchannel("对对对"))
+        self.assertTrue(is_backchannel("yeah"))
+        self.assertTrue(is_backchannel("Yeah, ok"))
+        self.assertTrue(is_backchannel("嗯 yeah"))
         self.assertFalse(is_backchannel("是的，会议推迟到三点"))
         self.assertFalse(is_backchannel("好看"))
+        self.assertFalse(is_backchannel("yeah we should ship today"))
         self.app.save_terms(self.host, {"terms": "标准词,别名\n雷达,雷达儿|蕾达"})
         self.assertEqual(self.app.state(self.host)["terms"]["雷达"], ["雷达儿", "蕾达"])
         with self.app.db() as c:
@@ -426,18 +430,19 @@ class UtteranceCuts(unittest.TestCase):
 
         return list(utterances(Src()))
 
-    def test_emits_each_second_while_still_talking(self):
-        pieces = self.read([self.frame(0)] * 4 + [self.frame(0.05)] * 20)
+    def test_emits_partial_only_after_sustained_speech(self):
+        pieces = self.read([self.frame(0)] * 4 + [self.frame(0.05)] * 30)
         self.assertEqual(len(pieces), 2)
-        self.assertTrue(all(len(pcm) == 1600 * 10 for _, pcm in pieces))
+        self.assertEqual(len(pieces[0][1]), 1600 * 25)
+        self.assertEqual(len(pieces[1][1]), 1600 * 5)
 
     def test_closes_after_a_short_pause(self):
-        pieces = self.read([self.frame(0.05)] * 4 + [self.frame(0)] * 3)
+        pieces = self.read([self.frame(0.05)] * 6 + [self.frame(0)] * 5)
         self.assertEqual(len(pieces), 1)
-        self.assertEqual(len(pieces[0][1]), 1600 * 7)
+        self.assertEqual(len(pieces[0][1]), 1600 * 11)
 
     def test_drops_a_short_blip(self):
-        self.assertEqual(self.read([self.frame(0.05)] * 2 + [self.frame(0)] * 3), [])
+        self.assertEqual(self.read([self.frame(0.05)] * 2 + [self.frame(0)] * 5), [])
 
 
 if __name__ == "__main__":

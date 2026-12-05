@@ -59,7 +59,14 @@
             <em v-else>{{ r.name.charAt(0) || "?" }}</em>
           </span>
           <span
-            v-if="r.sharing"
+            v-if="r.handRaised"
+            class="mp-avatar-badge is-hand"
+            title="正在举手"
+          >
+            <i class="ri-hand" aria-hidden="true" />
+          </span>
+          <span
+            v-else-if="r.sharing"
             class="mp-avatar-badge is-share"
             title="正在共享屏幕"
           >
@@ -126,24 +133,6 @@
                 >{{ r.nodeType === "edge" ? "边" : "云" }}</span
               >
               <span v-if="r.isHost" class="mp-tag mp-tag-host">主持人</span>
-              <span
-                v-if="r.sharing"
-                class="mp-pill mp-pill-share"
-                title="正在共享屏幕"
-                >共享中</span
-              >
-              <span
-                v-else-if="r.speaking"
-                class="mp-pill mp-pill-speak"
-                title="正在发言"
-                >发言中</span
-              >
-              <span
-                v-if="r.handRaised"
-                class="mp-pill mp-pill-hand"
-                title="正在举手"
-                >举手</span
-              >
               <span v-if="!r.cameraOn && !r.micOn" class="mp-spec mp-spec-muted"
                 >音视频已关</span
               >
@@ -505,6 +494,11 @@ function rateTooltip(r: MemberRow) {
     0 0 0 2px var(--bg-card),
     0 0 0 4px var(--success);
 }
+.mp-avatar-wrap:has(.is-hand) {
+  box-shadow:
+    0 0 0 2px var(--bg-card),
+    0 0 0 4px #f59e0b;
+}
 .mp-avatar {
   width: 40px;
   height: 40px;
@@ -556,6 +550,13 @@ function rateTooltip(r: MemberRow) {
   background: var(--primary);
   color: #fff;
   font-size: 10px;
+}
+.mp-avatar-badge.is-hand {
+  width: 18px;
+  height: 18px;
+  background: #f59e0b;
+  color: #fff;
+  font-size: 11px;
 }
 .mp-avatar-badge.is-speak {
   width: 11px;
@@ -698,6 +699,7 @@ function rateTooltip(r: MemberRow) {
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  flex-wrap: nowrap;
 }
 .mp-meta-group {
   display: flex;
@@ -707,29 +709,6 @@ function rateTooltip(r: MemberRow) {
   min-width: 0;
   flex: 1;
   overflow: hidden;
-}
-.mp-pill {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 5px;
-  height: 16px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.mp-pill-share {
-  background: rgba(59, 130, 246, 0.14);
-  color: var(--primary-text);
-}
-.mp-pill-speak {
-  background: rgba(34, 197, 94, 0.14);
-  color: var(--success-text);
-}
-.mp-pill-hand {
-  background: rgba(245, 158, 11, 0.16);
-  color: #b45309;
 }
 
 .mp-spec {

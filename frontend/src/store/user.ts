@@ -33,7 +33,9 @@ export const useUserStore = defineStore('user', () => {
   // 旧令牌只代表"当时配置的那个账号"。不重签的后果实测过（2026-10-10）：把免登录账号从
   // `wangqiang` 换成 `chenfang` 后，浏览器仍以 wangqiang 在跑 —— 页面进得去，但一发起会议
   // 就被船端网关 401 拒掉，看着像功能坏了。手动登录过的那台（autoLogin 位已清）照旧不重签。
-  async function bootstrapSession(): Promise<boolean> {
+  //
+  // opts.probeTimeoutMs：登录页冷启动后台探测用短超时，避免未开免登录时空等拖住体感。
+  async function bootstrapSession(opts?: { probeTimeoutMs?: number }): Promise<boolean> {
     const autoLoginBefore = localStorage.getItem('weitong.autoLogin') === '1'
     if (token.value && !autoLoginBefore) return true
     if (autoLoginInflight) return autoLoginInflight
@@ -42,7 +44,13 @@ export const useUserStore = defineStore('user', () => {
     autoLoginInflight = (async () => {
       autoLoginTried = true
       try {
-        const res = await authApi.autoLogin()
+        // 已确认免登录的机器用正常超时；冷探测（多数会 403）用短超时，别挡登录表单。
+        const timeoutMs =
+          opts?.probeTimeoutMs ??
+          (autoLoginBefore ? undefined : 2500)
+        const res = await authApi.autoLogin(
+          timeoutMs != null ? { timeoutMs } : undefined,
+        )
         token.value = res.token
         localStorage.setItem('weitong.token', res.token)
         userInfo.value = res.user || null

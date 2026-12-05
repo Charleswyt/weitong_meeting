@@ -179,14 +179,26 @@ export function useWhipPublish(getMeetingId: () => number) {
     const settings = videoTrack?.getSettings()
     // 三方只接受固定档位的视频规格（分辨率 1920x1080/1280x720、帧率 ≤25），
     // 裸 getSettings() 可能报出整屏 DPI 缩放后的 2561x1601@30 → 被 bad_publication_video_spec 拒。
-    // 对齐三方 ocean-meeting.js：发布前把 spec 归一化到允许档位。
-    const spec = opts.delivery ? publicVideoSpec(settings, opts.preferredFps) : normalizeVideoSpec(settings?.width ?? 0, settings?.height ?? 0, settings?.frameRate ?? 0)
+    // 手机竖屏 720×1280 也必须先归一成横屏档；云端 delivery 不能再把原始竖屏尺寸直塞上去。
+    const normalized = normalizeVideoSpec(
+      settings?.width ?? 0,
+      settings?.height ?? 0,
+      settings?.frameRate ?? 0,
+    )
+    const publicSpec = opts.delivery
+      ? publicVideoSpec(settings, opts.preferredFps)
+      : null
+    const spec = {
+      width: normalized.width || publicSpec?.width || 0,
+      height: normalized.height || publicSpec?.height || 0,
+      fps: Math.min(25, publicSpec?.fps || normalized.fps || 25),
+    }
     const created = await createPublication(getMeetingId(), {
       mediaKind: opts.mediaKind,
       hasVideo: !!videoTrack,
       hasAudio,
-      width: opts.delivery && settings?.width ? settings.width : spec.width,
-      height: opts.delivery && settings?.height ? settings.height : spec.height,
+      width: spec.width,
+      height: spec.height,
       fps: spec.fps,
       targetBitrateKbps: opts.delivery?.transportMode === 'cloud' ? opts.delivery.targetBitrateKbps : videoCapKbps,
       ...(opts.delivery && { transportMode: opts.delivery.transportMode, encodingStrategy: opts.delivery.encodingStrategy }),

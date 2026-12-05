@@ -71,7 +71,7 @@
           <button
             class="btn-confirm"
             type="button"
-            :disabled="submitting"
+            :disabled="submitting || !canSubmit"
             @click="submit"
           >
             <i v-if="!submitting" class="ri-login-circle-line" />
@@ -84,10 +84,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { precheckMeeting } from "@/api/meeting";
 import { useUserStore } from "@/store/user";
+import { ApiError } from "@/utils/request";
 import { guardSingleActiveMeeting } from "@/utils/startMeeting";
 import {
   formatJoinInputMeetingNo,
@@ -112,6 +113,9 @@ const cameraOn = ref(false);
 const autoConnectAudio = ref(true);
 const submitting = ref(false);
 
+const meetingDigits = computed(() => rawNumber.value.replace(/\D/g, ""));
+const canSubmit = computed(() => /^\d{6,12}$/.test(meetingDigits.value));
+
 function applyInviteOrNumber(raw: string) {
   const parsed = parseMeetingNoFromText(raw);
   if (parsed) {
@@ -126,6 +130,7 @@ function applyInviteOrNumber(raw: string) {
 
 function onInput() {
   applyInviteOrNumber(rawNumber.value);
+  if (!rawNumber.value.trim() || canSubmit.value) errorMsg.value = "";
 }
 
 function onPaste(e: ClipboardEvent) {
@@ -164,17 +169,22 @@ async function submit() {
     close();
     return;
   }
-  const number = rawNumber.value.replace(/\D/g, "");
+  const number = meetingDigits.value;
   if (!/^\d{6,12}$/.test(number)) {
     errorMsg.value = "请输入正确的会议号（6-12 位数字）";
     return;
   }
   submitting.value = true;
+  errorMsg.value = "";
   try {
     const res = await precheckMeeting(number);
     if (res.data && !res.data.joinable) {
-      errorMsg.value = res.data.message || "会议不可加入";
+      errorMsg.value = res.data.message || "会议不存在或不可加入";
       return;
+    }
+    if (res.data?.requiresPassword) {
+      // 密码在预检页输入；这里先提示，避免用户以为可直接进会。
+      errorMsg.value = "";
     }
     const name = displayName.value.trim().slice(0, 32);
     const wantMic = autoConnectAudio.value && micOn.value;
@@ -187,6 +197,12 @@ async function submit() {
         name: name || undefined,
       }),
     );
+  } catch (err) {
+    if (err instanceof ApiError) {
+      errorMsg.value = err.message || "会议号校验失败，请稍后重试";
+    } else {
+      errorMsg.value = "连不上会控服务，请确认网络后重试";
+    }
   } finally {
     submitting.value = false;
   }

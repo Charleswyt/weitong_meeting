@@ -3,14 +3,18 @@ package service
 import (
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gogf/gf/v2/os/gtime"
 
 	v1 "cloud-conference-backend/api/v1"
 	"cloud-conference-backend/internal/consts"
 )
 
 // BuildMeetingOverview 按维度聚合当前用户的全量会议概览数据，前端仅做渲染与兜底格式化。
+// creatorNames 为本库发起人显示名（CreatorId → DisplayName）；缺省时极值卡退回 HostAccount。
 func BuildMeetingOverview(
 	items []ScheduleItem,
 	userId int64,
@@ -19,9 +23,11 @@ func BuildMeetingOverview(
 	startDate string,
 	endDate string,
 	now time.Time,
+	creatorNames map[int64]string,
 ) v1.MeetingOverviewRes {
 	dim := normalizeOverviewDimension(dimension)
 	winStart, winEnd := overviewTimeWindow(dim, startDate, endDate, now)
+	nowUnix := now.Unix()
 
 	res := v1.MeetingOverviewRes{
 		Dimension: dim,
@@ -53,12 +59,13 @@ func BuildMeetingOverview(
 		if st == consts.MeetingStatusCancelled || st == consts.MeetingStatusFailed {
 			continue
 		}
-		startUnix := it.StartAt()
+		startUnix := overviewActualStart(it)
 		endedAt := it.EndedAt()
-		if endedAt != nil && it.Local != nil && it.Local.StartedAt != nil {
-			startUnix = it.Local.StartedAt.Timestamp()
+		windowAnchor := startUnix
+		if windowAnchor <= 0 {
+			windowAnchor = it.StartAt()
 		}
-		if !inOverviewWindow(startUnix, winStart, winEnd) {
+		if !inOverviewWindow(windowAnchor, winStart, winEnd) {
 			continue
 		}
 
@@ -85,14 +92,7 @@ func BuildMeetingOverview(
 			res.Volume.Online++
 		}
 
-		durMin := it.DurationMin()
-		if durMin < 0 {
-			durMin = 0
-		}
-		durSec := int64(durMin) * 60
-		if endedAt != nil && startUnix > 0 && endedAt.Timestamp() >= startUnix {
-			durSec = endedAt.Timestamp() - startUnix
-		}
+		durSec := overviewDurationSec(it, startUnix, endedAt, nowUnix, st)
 		res.Duration.TotalSeconds += durSec
 		if isHost {
 			res.Duration.HostedSeconds += durSec
@@ -103,7 +103,7 @@ func BuildMeetingOverview(
 		isVoice := isVoiceMeeting(it, title)
 		if isVoice {
 			res.Volume.Voice++
-		} else if it.Kind() == "scheduled" {
+		} else if k := it.Kind(); k == "scheduled" || k == "interview" {
 			res.Volume.Scheduled++
 		} else {
 			res.Volume.Quick++
@@ -129,7 +129,8 @@ func BuildMeetingOverview(
 			}
 		}
 
-		if it.CloudRecord() {
+		// 与录制页对齐：只统计已有可回放产物的场次，不用预约意愿位 CloudRecord。
+		if it.HasReadyRecording() {
 			res.Recording.Count++
 			res.Duration.RecordingSeconds += durSec
 			if isVoice {
@@ -140,14 +141,19 @@ func BuildMeetingOverview(
 		}
 
 		if startUnix > 0 {
-			itemVo := buildExtremeVo(it, title, startUnix, durSec)
+			itemVo := buildExtremeVo(it, title, startUnix, durSec, creatorNames)
 			if earliestItem == nil || startUnix < earliestTs {
 				earliestTs = startUnix
 				cp := itemVo
 				earliestItem = &cp
 			}
-			if latestItem == nil || startUnix > latestTs {
-				latestTs = startUnix
+			// 「最近」按最近活跃时刻：已结束用结束时间，进行中用开始时间。
+			activityTs := startUnix
+			if endedAt != nil && endedAt.Timestamp() > activityTs {
+				activityTs = endedAt.Timestamp()
+			}
+			if latestItem == nil || activityTs > latestTs {
+				latestTs = activityTs
 				cp := itemVo
 				latestItem = &cp
 			}
@@ -277,7 +283,41 @@ func isOverviewHost(it ScheduleItem, userId int64, account string) bool {
 	return false
 }
 
-func buildExtremeVo(it ScheduleItem, title string, startUnix, durSec int64) v1.MeetingOverviewExtremeItemVo {
+func overviewActualStart(it ScheduleItem) int64 {
+	if it.Local != nil && it.Local.StartedAt != nil {
+		return it.Local.StartedAt.Timestamp()
+	}
+	return it.StartAt()
+}
+
+func overviewDurationSec(it ScheduleItem, startUnix int64, endedAt *gtime.Time, nowUnix int64, status string) int64 {
+	if endedAt != nil && startUnix > 0 && endedAt.Timestamp() >= startUnix {
+		return endedAt.Timestamp() - startUnix
+	}
+	if status == consts.MeetingStatusRunning && startUnix > 0 && nowUnix > startUnix {
+		return nowUnix - startUnix
+	}
+	// 已结束但缺结束戳时，勿用预约时长冒充「实际时长」拉高最长/最近。
+	if status == consts.MeetingStatusEnded {
+		mins := it.EffectiveDurationMin()
+		if mins > 0 {
+			return int64(mins) * 60
+		}
+		return 0
+	}
+	mins := it.DurationMin()
+	if mins < 0 {
+		mins = 0
+	}
+	return int64(mins) * 60
+}
+
+func buildExtremeVo(
+	it ScheduleItem,
+	title string,
+	startUnix, durSec int64,
+	creatorNames map[int64]string,
+) v1.MeetingOverviewExtremeItemVo {
 	var id int64
 	if it.Local != nil {
 		id = it.Local.Id
@@ -292,7 +332,27 @@ func buildExtremeVo(it ScheduleItem, title string, startUnix, durSec int64) v1.M
 			endTime = time.Unix(t.Timestamp(), 0).Format("15:04")
 		}
 	}
-	hostName := strings.TrimSpace(it.HostAccount())
+	hostName := ""
+	if it.Local != nil && creatorNames != nil {
+		hostName = strings.TrimSpace(creatorNames[it.Local.CreatorId])
+	}
+	if hostName == "" {
+		rawHost := strings.TrimSpace(it.HostAccount())
+		// urn:weitong:{userId} → 尽量解析成显示名，绝不把 URN 甩给前端。
+		if idStr, ok := strings.CutPrefix(rawHost, "urn:weitong:"); ok {
+			if uid, err := strconv.ParseInt(idStr, 10, 64); err == nil && creatorNames != nil {
+				hostName = strings.TrimSpace(creatorNames[uid])
+			}
+			if hostName == "" && it.Local != nil && creatorNames != nil {
+				hostName = strings.TrimSpace(creatorNames[it.Local.CreatorId])
+			}
+			if hostName == "" {
+				hostName = "主持人"
+			}
+		} else {
+			hostName = rawHost
+		}
+	}
 	return v1.MeetingOverviewExtremeItemVo{
 		Id:              id,
 		Title:           title,
