@@ -97,9 +97,9 @@ router.beforeEach((to, _from, next) => {
   const token = localStorage.getItem('weitong.token')
   if (to.meta.requiresAuth && !token) {
     if (to.name === 'PreMeetingByNo' || to.name === 'PreMeeting') {
-      // fullPath 进 session（可带 mic/camera）；query 只放 path，避免第二个 ? 拆坏参数。
+      // Vue Router 会编码嵌套的查询参数，登录页和会话暂存都保留入会设备选择。
       rememberPendingJoin(to.fullPath)
-      next({ path: '/login', query: { meeting: to.path } })
+      next({ path: '/login', query: { meeting: to.fullPath } })
       return
     }
     next('/login')
