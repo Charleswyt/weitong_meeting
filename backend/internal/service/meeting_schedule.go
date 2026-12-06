@@ -491,12 +491,8 @@ func (it ScheduleItem) EffectiveDurationMin() int {
 		}
 		if start > 0 {
 			secs := ended.Timestamp() - start
-			if secs > 0 {
-				mins := int((secs + 59) / 60)
-				if mins < 1 {
-					mins = 1
-				}
-				return mins
+			if secs >= 0 {
+				return int((secs + 59) / 60)
 			}
 		}
 	}

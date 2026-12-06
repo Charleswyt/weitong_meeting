@@ -140,3 +140,16 @@ func TestBuildMeetingOverview(t *testing.T) {
 		t.Fatalf("expected longest=102, got %+v", mixedRes.Extremes.Longest)
 	}
 }
+
+func TestDurationFilterForMeetingEndingInItsFirstSecond(t *testing.T) {
+	start := gtime.New("2026-12-06 10:00:00")
+	item := ScheduleItem{Local: &entity.MeetingAppointment{
+		StartedAt: start, EndedAt: start, DurationMinutes: 90, Status: consts.MeetingStatusEnded,
+	}}
+	if got := item.EffectiveDurationMin(); got != 0 {
+		t.Fatalf("actual duration = %d minutes, want 0", got)
+	}
+	if !matchDurationBucket(item, "lt15") || matchDurationBucket(item, "gt60") {
+		t.Fatal("an immediately ended meeting should be in the shortest duration group")
+	}
+}
