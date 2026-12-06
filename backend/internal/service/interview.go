@@ -72,6 +72,18 @@ func (s *MeetingService) CreateInterviewRoom(
 	if !expiresGT.Time.After(time.Now()) {
 		return nil, errs.Bizf("账号有效期必须晚于当前时间")
 	}
+	startGT, err := gtime.StrToTime(strings.TrimSpace(req.StartTime))
+	if err != nil || startGT == nil {
+		return nil, errs.Bizf("开始时间格式不正确")
+	}
+	durMin := req.DurationMinutes
+	if durMin <= 0 {
+		durMin = 60
+	}
+	meetingEnd := startGT.Time.Add(time.Duration(durMin) * time.Minute)
+	if expiresGT.Time.Before(meetingEnd) {
+		return nil, errs.Bizf("账号有效期不能早于面试结束时间")
+	}
 
 	maxJoins := req.MaxJoins
 	if maxJoins <= 0 {
@@ -85,7 +97,7 @@ func (s *MeetingService) CreateInterviewRoom(
 		CloudRecord:     req.CloudRecord,
 		AllowWaiting:    true,
 		HostAccount:     hostAccount,
-		LaunchKind:      "scheduled",
+		LaunchKind:      "interview",
 	})
 	if err != nil {
 		return nil, err
@@ -218,27 +230,27 @@ func loadInterviewInvitees(ctx context.Context, appointmentId int64) []Invitee {
 	return out
 }
 
-// CheckInterviewAccountLogin 登录时校验旧版（落在 sys_user 的）面试临时账号是否已超期或超过可开会次数。
+// CheckInterviewAccountLogin 登录时校验面试临时账号：过期或开会次数用尽则拒绝登录。
 func CheckInterviewAccountLogin(ctx context.Context, userId int64) error {
 	row, err := findInterviewAccount(ctx, "USER_ID", userId)
 	if err != nil || row == nil {
 		return nil
 	}
-	if isInterviewAccountExpired(row, time.Now()) {
-		return errs.Bizf("当前账户已经过期")
+	if msg := interviewAccountLoginBlockReason(row, time.Now()); msg != "" {
+		return errs.Bizf("%s", msg)
 	}
 	return nil
 }
 
 // CheckInterviewJoinGuard 入会时校验：
-// 1. 面试者账号是否已过期或超出可开会次数；
+// 1. 仅校验截止时间（次数在登录时扣/拦；同场断线重进不得因 USED_JOINS 被拒）；
 // 2. 同一场面试中，同时在线的面试者不能超过 maxConcurrentInterviewCandidates。
 func CheckInterviewJoinGuard(ctx context.Context, userId, appointmentId int64, onlineUserIds []int64) error {
 	row, err := findInterviewAccount(ctx, "USER_ID", userId)
 	if err != nil || row == nil {
 		return nil
 	}
-	if isInterviewAccountExpired(row, time.Now()) {
+	if row.ExpiresAt != nil && time.Now().After(row.ExpiresAt.Time) {
 		return errs.Bizf("当前账户已经过期")
 	}
 
@@ -277,6 +289,36 @@ func CheckInterviewJoinGuard(ctx context.Context, userId, appointmentId int64, o
 		return errs.Bizf("当前面试工坊同时进入的面试者不能超过 %d 人，请稍后再试", maxConcurrentInterviewCandidates)
 	}
 	return nil
+}
+
+// SyncInterviewAccountExpiry 预约改期后：把该场面试账号有效期抬到「会议结束」之后，
+// 避免改了开始时间/时长，候选人仍按旧截止时间无法登录。
+// 只抬高、不缩短：已发放账号的原截止若更晚则保留。
+func SyncInterviewAccountExpiry(ctx context.Context, appointmentId int64, start *gtime.Time, durationMinutes int) {
+	if appointmentId <= 0 || start == nil {
+		return
+	}
+	mins := durationMinutes
+	if mins < 1 {
+		mins = 60
+	}
+	// 会议结束后再留 2 小时缓冲，方便拖堂/迟到登录取证。
+	meetingEnd := start.Time.Add(time.Duration(mins)*time.Minute + 2*time.Hour)
+	expires := meetingEnd.Format("2006-01-02 15:04:05")
+	res, err := g.DB().Exec(ctx,
+		`UPDATE interview_account
+SET EXPIRES_AT = ?
+WHERE APPOINTMENT_ID = ?
+  AND EXPIRES_AT < ?`,
+		expires, appointmentId, expires,
+	)
+	if err != nil {
+		glog.Warningf(ctx, "同步面试账号有效期失败 appointment=%d: %v", appointmentId, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		glog.Infof(ctx, "已抬高 %d 个面试账号有效期至 %s（appointment=%d）", n, expires, appointmentId)
+	}
 }
 
 // RecordInterviewJoinUsage 面试者首次进入房间成功后累计一次已开会次数。
@@ -351,16 +393,21 @@ func findInterviewAccount(ctx context.Context, column string, value interface{})
 }
 
 func isInterviewAccountExpired(row *interviewAccountRow, now time.Time) bool {
+	return interviewAccountLoginBlockReason(row, now) != ""
+}
+
+// interviewAccountLoginBlockReason 登录门禁文案：次数与过期分开说，避免客服误判。
+func interviewAccountLoginBlockReason(row *interviewAccountRow, now time.Time) string {
 	if row == nil {
-		return false
+		return ""
 	}
 	if row.MaxJoins > 0 && row.UsedJoins >= row.MaxJoins {
-		return true
+		return "可开会次数已用完"
 	}
 	if row.ExpiresAt != nil && now.After(row.ExpiresAt.Time) {
-		return true
+		return "当前账户已经过期"
 	}
-	return false
+	return ""
 }
 
 func cleanCandidateNames(raw []string) []string {

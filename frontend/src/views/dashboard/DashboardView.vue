@@ -50,7 +50,7 @@
       <button
         type="button"
         class="m-app-pill"
-        @click="showInterviewDialog = true"
+        @click="openInterview"
       >
         <i class="ri-user-voice-line" /><span>面试工坊</span>
       </button>
@@ -154,7 +154,11 @@
       @created="load(true)"
     />
     <JoinMeetingDialog v-model="showJoinDialog" />
-    <InterviewRoomDialog v-model="showInterviewDialog" @created="load(true)" />
+    <InterviewRoomDialog
+      v-model="showInterviewDialog"
+      :meeting="editingMeeting"
+      @created="load(true)"
+    />
     <MyScheduleDialog
       v-model="showMySchedule"
       :meetings="upcomingMonthMeetings"
@@ -217,7 +221,7 @@
           @click="startNow"
         >
           <span class="launch-orb launch-orb--blue">
-            <i class="ri-video-add-fill" />
+            <i class="ri-flashlight-fill" />
           </span>
           <span class="launch-label">{{
             starting ? "正在开始…" : "快速会议"
@@ -250,7 +254,7 @@
           @click="startForShare"
         >
           <span class="launch-orb launch-orb--orange">
-            <i class="ri-share-forward-fill" />
+            <i class="ri-share-box-fill" />
           </span>
           <span class="launch-label">共享屏幕</span>
         </button>
@@ -286,12 +290,13 @@
       <button
         class="sec-link"
         type="button"
-        @click="showInterviewDialog = true"
+        @click="openInterview"
       >
         <i class="ri-user-voice-line" />
         <span>面试工坊</span>
       </button>
       <form class="sec-join" @submit.prevent="handleInlineJoin">
+        <i class="sec-join-ic ri-hashtag" aria-hidden="true" />
         <input
           v-model="joinNumber"
           class="sec-join-input"
@@ -410,7 +415,7 @@
                   title="复制会议邀请链接与信息"
                   @click="handleShare(m)"
                 >
-                  <i class="ri-share-forward-line" />分享
+                  <i class="ri-mail-send-line" />邀请
                 </button>
                 <button
                   v-if="m.managed && m.isHost && m.status === 'scheduled'"
@@ -418,7 +423,7 @@
                   type="button"
                   @click="openEdit(m)"
                 >
-                  修改
+                  <i class="ri-edit-line" aria-hidden="true" />修改
                 </button>
                 <button
                   v-if="m.managed && m.isHost && m.status === 'scheduled'"
@@ -426,7 +431,7 @@
                   type="button"
                   @click="handleCancel(m)"
                 >
-                  取消
+                  <i class="ri-close-circle-line" aria-hidden="true" />取消
                 </button>
                 <template v-if="m.status === 'running'">
                   <button
@@ -479,7 +484,11 @@
       @created="load(true)"
     />
     <JoinMeetingDialog v-model="showJoinDialog" />
-    <InterviewRoomDialog v-model="showInterviewDialog" @created="load(true)" />
+    <InterviewRoomDialog
+      v-model="showInterviewDialog"
+      :meeting="editingMeeting"
+      @created="load(true)"
+    />
     <MyScheduleDialog
       v-model="showMySchedule"
       :meetings="upcomingMonthMeetings"
@@ -656,7 +665,7 @@ function dayLabel(d: Date): string {
 
 function isBriefTempMeeting(m: MeetingVo): boolean {
   if (m.status !== "ended") return false;
-  if (m.kind === "scheduled") return false;
+  if (m.kind === "scheduled" || m.kind === "interview") return false;
   const started = m.startedAt ? new Date(m.startedAt).getTime() : NaN;
   const ended = m.endedAt ? Date.parse(m.endedAt) : NaN;
   if (
@@ -751,6 +760,8 @@ function kindLabel(kind?: string) {
   switch (kind) {
     case "scheduled":
       return "预约会议";
+    case "interview":
+      return "面试";
     case "share":
       return "共享屏幕";
     case "voice":
@@ -810,7 +821,16 @@ async function handleShare(m: MeetingVo) {
 
 function openEdit(m: MeetingVo) {
   editingMeeting.value = m;
+  if (m.kind === "interview") {
+    showInterviewDialog.value = true;
+    return;
+  }
   showScheduleDialog.value = true;
+}
+
+function openInterview() {
+  editingMeeting.value = null;
+  showInterviewDialog.value = true;
 }
 async function goPreMeeting(m: MeetingVo) {
   if (m.meetingNo) {
@@ -961,6 +981,39 @@ function hasLiveOrPendingMeetings() {
   );
 }
 
+/** 轮询专用：只拉 running/scheduled，合并进现有列表，避免每 15s 全量重载 */
+async function refreshLiveStatus() {
+  try {
+    const [scheduled, running] = await Promise.all([
+      getMeetingList({ pageNum: 1, pageSize: 30, status: "scheduled" }),
+      getMeetingList({ pageNum: 1, pageSize: 30, status: "running" }),
+    ]);
+    const live = [...(running.rows || []), ...(scheduled.rows || [])];
+    const liveIds = new Set(live.map((m) => String(m.id)));
+    const keptEnded = allMeetings.value.filter(
+      (m) => m.status === "ended" || m.status === "cancelled",
+    );
+    const seen = new Set<string>();
+    const merged: MeetingVo[] = [];
+    for (const m of [...live, ...keptEnded]) {
+      const key = String(m.id);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      // 若原 running 已不在 live 集合，保留 ended 侧即可（下次全量 load 会校正）
+      if (
+        (m.status === "running" || m.status === "scheduled") &&
+        !liveIds.has(key)
+      ) {
+        continue;
+      }
+      merged.push(m);
+    }
+    allMeetings.value = merged;
+  } catch {
+    /* 静默失败，下一轮再试 */
+  }
+}
+
 function scheduleStatusPoll() {
   if (statusPollTimer !== null) {
     window.clearTimeout(statusPollTimer);
@@ -971,7 +1024,8 @@ function scheduleStatusPoll() {
   statusPollTimer = window.setTimeout(async () => {
     statusPollTimer = null;
     if (document.visibilityState === "visible" && hasLiveOrPendingMeetings()) {
-      await load(true);
+      // 轻量轮询：只刷新进行中/待开，不重拉历史与录制清单
+      await refreshLiveStatus();
     }
     scheduleStatusPoll();
   }, STATUS_POLL_MS);
@@ -1041,6 +1095,8 @@ onBeforeUnmount(() => {
   padding: 8px 14px 10px;
   display: flex;
   flex-direction: column;
+  /* PC 首页整页不滚，只让日程列表在内容超出时滚动 */
+  overflow: hidden;
 }
 
 /* 顶栏通栏：左日期+天气、右四个入口；给图标悬停上浮留出内边距，避免被裁切 */
@@ -1315,14 +1371,21 @@ onBeforeUnmount(() => {
   min-width: 0;
   height: 36px;
   margin-left: auto;
-  padding: 0 4px 0 12px;
+  padding: 0 4px 0 10px;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: 999px;
+  gap: 6px;
 }
 
 .sec-join:focus-within {
   border-color: var(--primary);
+}
+
+.sec-join-ic {
+  flex-shrink: 0;
+  font-size: 15px;
+  color: var(--text-muted);
 }
 
 .sec-join-input {
@@ -1459,7 +1522,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
 }
 
 .home-meeting-groups {
@@ -1469,8 +1532,23 @@ onBeforeUnmount(() => {
   padding: 0 8px 8px;
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* 未溢出时不占滑槽；溢出后仅悬停/滚动时显示细条 */
+  scrollbar-gutter: auto;
+  scrollbar-width: thin;
+}
+.home-meeting-groups::-webkit-scrollbar {
+  width: 6px;
+}
+.home-meeting-groups::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+.home-meeting-groups:hover::-webkit-scrollbar-thumb,
+.home-meeting-groups:focus-within::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
 }
 
 .home-meeting-group {
@@ -1691,7 +1769,7 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
 }
 
 @media (max-width: 860px) {

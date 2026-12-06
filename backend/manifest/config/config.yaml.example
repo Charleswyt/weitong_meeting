@@ -139,6 +139,8 @@ auth:
   # 邮箱登录后日程/录制按 userId 隔离。
   email:
     provider: "smtp"                # console | smtp（console=验证码进日志并回 debugCode，联调可用）
+    # 联调需要登录页「一键复制」时设 true（SMTP 也会在响应里带回明文码）；正式环境务必 false。
+    exposeDebugCode: false
     from: "weitongmeeting@126.com"  # 发件地址（须与授权码所属邮箱一致）
     subject: "卫通会议登录验证码"
     smtp:

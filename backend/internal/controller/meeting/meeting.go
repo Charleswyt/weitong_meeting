@@ -83,7 +83,20 @@ func (c *Controller) List(r *ghttp.Request) {
 		response.FailSystem(r, "请求处理失败", err)
 		return
 	}
-	list, total := service.FilterSchedule(board, req.Status, req.Keyword, req.OrderByColumn, req.IsAsc, req.PageNum, req.PageSize)
+	list, total := service.FilterScheduleEx(board, service.ScheduleListFilter{
+		Status:         req.Status,
+		Keyword:        req.Keyword,
+		Kind:           req.Kind,
+		StartFrom:      req.StartFrom,
+		StartTo:        req.StartTo,
+		DurationBucket: req.DurationBucket,
+		HasRecording:   req.HasRecording,
+		HasMinutes:     req.HasMinutes,
+		OrderBy:        req.OrderByColumn,
+		IsAsc:          req.IsAsc,
+		PageNum:        req.PageNum,
+		PageSize:       req.PageSize,
+	})
 
 	brief := c.scheduleCreatorBrief(r.Context(), list)
 	att := c.attendanceCountsFor(r.Context(), list)
@@ -138,6 +151,13 @@ func (c *Controller) Overview(r *ghttp.Request) {
 		response.FailSystem(r, "请求处理失败", err)
 		return
 	}
+	brief := c.scheduleCreatorBrief(r.Context(), board)
+	creatorNames := make(map[int64]string, len(brief))
+	for id, b := range brief {
+		if name := strings.TrimSpace(b.DisplayName); name != "" {
+			creatorNames[id] = name
+		}
+	}
 	overview := service.BuildMeetingOverview(
 		board,
 		userId,
@@ -146,6 +166,7 @@ func (c *Controller) Overview(r *ghttp.Request) {
 		req.StartDate,
 		req.EndDate,
 		gtime.Now().Time,
+		creatorNames,
 	)
 	response.Ok(r, overview)
 }
@@ -529,7 +550,7 @@ func (c *Controller) Join(r *ghttp.Request) {
 			}
 		}
 	}
-	// 面试工坊门禁：临时面试者过期/超次禁止入会，且同场面试同时在线的面试者不超过 2 人。
+	// 面试工坊门禁：过期禁止入会；同场同时在线的面试者不超过 1 人（断线重进不因开会次数被拒）。
 	if err := service.CheckInterviewJoinGuard(r.Context(), userId, preLocalId, onlineUserIds); err != nil {
 		if msg := errs.BizMessage(err); msg != "" {
 			response.Fail(r, msg)
@@ -611,6 +632,8 @@ func (c *Controller) Join(r *ghttp.Request) {
 		EndpointType:     endpointType,
 		JoinedAt:         gtime.Now().Time,
 	})
+	// 话权开麦门控只对语音会生效；此处写入 kind，避免视频会误中半双工。
+	websocket.DefaultHub.SetLaunchKind(roomKey, kind)
 	if !wasAlreadyInRoom {
 		service.RecordInterviewJoinUsage(r.Context(), userId)
 	}

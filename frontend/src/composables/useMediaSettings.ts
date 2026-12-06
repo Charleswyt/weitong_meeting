@@ -3,13 +3,18 @@ import { clientPrefs } from '@/utils/clientPrefs'
 import type { UserSettingsVo } from '@/api/settings'
 import { getPreferences, updatePreferences } from '@/api/settings'
 import { createBgBlurTrack, type BgBlurSession } from '@/utils/bgBlur'
+import { shouldSkipGpuFx } from '@/utils/deviceCapability'
 import {
   createVideoEnhanceTrack,
   saveVideoEnhanceEnabled,
   type VideoEnhanceSession,
 } from '@/utils/videoEnhance'
 import { BG_BLUR_AVAILABLE } from '@/utils/virtualBackground'
-import { keepLoudspeakerOnHandheld } from '@/utils/playbackOutput'
+import {
+  isHandheld,
+  keepLoudspeakerOnHandheld,
+  setMicCaptureActive,
+} from '@/utils/playbackOutput'
 
 // 全局共享的偏好与设备状态：设置页写入、会议页读取，只此一处枚举设备。
 const prefs = ref<UserSettingsVo | null>(null)
@@ -161,7 +166,99 @@ export function useMediaSettings() {
   let captureTrack: MediaStreamTrack | undefined
   let enhanceSession: VideoEnhanceSession | null = null
   let blurSession: BgBlurSession | null = null
+  let gpuFxGen = 0
+  const processedVideoListeners = new Set<(stream: MediaStream) => void>()
   const mirrorStyle = computed(() => (prefs.value?.mirrorVideo ? 'row-reverse' : 'row'))
+
+  /** 虚化/增强异步就绪后回调（入会可先推原始轨，再原地换轨） */
+  function onProcessedLocalVideo(cb: (stream: MediaStream) => void): () => void {
+    processedVideoListeners.add(cb)
+    return () => processedVideoListeners.delete(cb)
+  }
+
+  function emitProcessedLocalVideo(stream: MediaStream) {
+    for (const cb of processedVideoListeners) {
+      try {
+        cb(stream)
+      } catch (e) {
+        console.warn('[media] processed video listener failed', e)
+      }
+    }
+  }
+
+  async function applyGpuFxInBackground(
+    rawStream: MediaStream,
+    sourceTrack: MediaStreamTrack,
+  ) {
+    const gen = ++gpuFxGen
+    const skipGpuFx = isHandheld() || shouldSkipGpuFx()
+    if (skipGpuFx) {
+      if (prefs.value?.vbMode === 'blur' && !bgBlurNotice.value) {
+        bgBlurNotice.value = '当前设备已跳过背景虚化，以保障会中流畅'
+      }
+      return
+    }
+
+    let currentVideo: MediaStreamTrack = sourceTrack
+    blurSession?.dispose()
+    blurSession = null
+    enhanceSession?.dispose()
+    enhanceSession = null
+
+    if (videoEnhanceEnabled.value) {
+      try {
+        const enhanced = await createVideoEnhanceTrack(currentVideo, {
+          fps: prefs.value?.videoMaxFps,
+        })
+        if (gen !== gpuFxGen) {
+          enhanced?.dispose()
+          return
+        }
+        if (enhanced) {
+          enhanceSession = enhanced
+          currentVideo = enhanced.track
+        }
+      } catch {
+        /* GPU 处理失败时无感回退原始轨道 */
+      }
+    }
+
+    const wantBlur = BG_BLUR_AVAILABLE && prefs.value?.vbMode === 'blur'
+    if (wantBlur) {
+      try {
+        const session = await createBgBlurTrack(currentVideo, {
+          fps: prefs.value?.videoMaxFps,
+          onDegrade: (reason) => {
+            bgBlurNotice.value = reason
+          },
+        })
+        if (gen !== gpuFxGen) {
+          session?.dispose()
+          return
+        }
+        if (session) {
+          blurSession = session
+          currentVideo = session.track
+        } else if (!bgBlurNotice.value) {
+          bgBlurNotice.value = '背景虚化未生效，已按原始画面继续'
+        }
+      } catch {
+        bgBlurNotice.value = '背景虚化初始化异常，已按原始画面继续'
+      }
+    }
+
+    if (gen !== gpuFxGen) return
+    if (!currentVideo || currentVideo === sourceTrack) return
+    // 仍是这次采集的源轨才换；stopPreview 后 sourceTrack 会 ended
+    if (captureTrack !== sourceTrack || sourceTrack.readyState !== 'live') return
+
+    const outStream = new MediaStream([
+      currentVideo,
+      ...rawStream.getAudioTracks().filter((t) => t.readyState === 'live'),
+    ])
+    localStream.value = outStream
+    emitProcessedLocalVideo(outStream)
+  }
 
   function setVideoEnhance(on: boolean) {
     saveVideoEnhanceEnabled(on)
@@ -177,8 +274,17 @@ export function useMediaSettings() {
         prefs.value = res.data ? await bindDevicesToThisMachine(res.data) : null
         // 旧版设置页只写 bgBlur；读到它而 vbMode 还是 off 时按 blur 迁移一次。
         // 只改内存：下次保存由 savePreferences 把镜像同步回库。
-        if (prefs.value && prefs.value.bgBlur && prefs.value.vbMode === 'off') {
+        if (
+          prefs.value &&
+          prefs.value.bgBlur &&
+          prefs.value.vbMode === 'off' &&
+          !shouldSkipGpuFx()
+        ) {
           prefs.value.vbMode = 'blur'
+        }
+        if (prefs.value && shouldSkipGpuFx() && prefs.value.vbMode === 'blur') {
+          prefs.value.vbMode = 'off'
+          bgBlurNotice.value = '当前设备已关闭背景虚化，以保障会中流畅'
         }
         return prefs.value
       })
@@ -386,49 +492,18 @@ export function useMediaSettings() {
         mic: audioTrack ? '' : shortCaptureIssue(lastMicOpenError),
       }
       await enumerateDevices()
+      // 先标记采麦中再调外放：否则 Android Chrome 会用 playback 把刚采到的麦掐成全 0。
+      setMicCaptureActive(!!audioTrack)
       keepLoudspeakerOnHandheld()
       if (prefs.value) prefs.value = await bindDevicesToThisMachine(prefs.value)
 
-      // 轨道级画面处理：先 GPU 实时降噪与弱光增强，再按需叠背景虚化；预览与发布共用同一条干净流。
+      // 先交出原始流，立刻出画/可推流；虚化与增强在后台叠好再换轨，避免 MediaPipe 冷启动卡住首帧。
       captureTrack = stream.getVideoTracks()[0]
-      let currentVideo = captureTrack
-      if (!audioOnly && currentVideo && videoEnhanceEnabled.value) {
-        try {
-          const enhanced = await createVideoEnhanceTrack(currentVideo, {
-            fps: prefs.value?.videoMaxFps,
-          })
-          if (enhanced) {
-            enhanceSession = enhanced
-            currentVideo = enhanced.track
-          }
-        } catch {
-          /* GPU 处理失败时无感回退原始轨道 */
-        }
+      localStream.value = stream
+      if (!audioOnly && captureTrack) {
+        void applyGpuFxInBackground(stream, captureTrack)
       }
-
-      const wantBlur = !audioOnly && BG_BLUR_AVAILABLE && prefs.value?.vbMode === 'blur'
-      if (wantBlur && currentVideo) {
-        try {
-          const session = await createBgBlurTrack(currentVideo, {
-            fps: prefs.value?.videoMaxFps,
-            onDegrade: (reason) => { bgBlurNotice.value = reason },
-          })
-          if (session) {
-            blurSession = session
-            currentVideo = session.track
-          } else if (!bgBlurNotice.value) {
-            bgBlurNotice.value = '背景虚化未生效，已按原始画面继续'
-          }
-        } catch {
-          bgBlurNotice.value = '背景虚化初始化异常，已按原始画面继续'
-        }
-      }
-      const outStream =
-        currentVideo && currentVideo !== captureTrack
-          ? new MediaStream([currentVideo, ...stream.getAudioTracks()])
-          : stream
-      localStream.value = outStream
-      return outStream
+      return stream
     } catch (e: any) {
       // 合并请求失败说明不了是哪一台设备坏：逐台**串行**各采一次，采得到的那一路就留下来用。
       // 串行不是保守写法：实测并发采两路时，摄像头那路失败会把麦克风那路一起带成 NotAllowedError，
@@ -456,6 +531,7 @@ export function useMediaSettings() {
 
   function stopPreview(stream?: MediaStream | null) {
     // 先停处理会话（虚化 → 降噪增强 → 源轨道），再停对外可见的轨道。
+    gpuFxGen += 1
     blurSession?.dispose()
     blurSession = null
     enhanceSession?.dispose()
@@ -464,6 +540,7 @@ export function useMediaSettings() {
     const target = stream || localStream.value
     target?.getTracks().forEach((t) => t.stop())
     if (!stream || stream === localStream.value) localStream.value = null
+    setMicCaptureActive(false)
   }
 
   // applyAudioGraph 把 micVolume/autoGain/noiseSuppression 真正接到链路上：
@@ -520,6 +597,7 @@ export function useMediaSettings() {
     refreshDeviceCounts,
     checkDeviceAccess,
     startPreview,
+    onProcessedLocalVideo,
     stopPreview,
     applyVirtualBackground,
     applyAudioGraph,
@@ -858,6 +936,7 @@ export async function acquireMicrophoneTrack(
       if (!track) continue
       const peak = await micSamplePeak(track)
       if (peak === null) {
+        setMicCaptureActive(true)
         keepLoudspeakerOnHandheld()
         lastMicOpenError = null
         return track
@@ -865,6 +944,7 @@ export async function acquireMicrophoneTrack(
       measuredMics.add(track)
       if (peak >= 2) {
         audibleMics.add(track)
+        setMicCaptureActive(true)
         keepLoudspeakerOnHandheld()
         lastMicOpenError = null
         fallback?.stop()
@@ -877,6 +957,7 @@ export async function acquireMicrophoneTrack(
     }
   }
   if (fallback) {
+    setMicCaptureActive(true)
     keepLoudspeakerOnHandheld()
     lastMicOpenError = null
     return fallback

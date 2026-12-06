@@ -12,7 +12,11 @@
             :aria-selected="activeTab === t.value"
             :class="{ active: activeTab === t.value }"
             @click="switchTab(t.value)"
-          >{{ t.label }}</button>
+          >
+            <span class="rec-tab-label"
+              ><i :class="t.icon" aria-hidden="true" />{{ t.label }}</span
+            >
+          </button>
         </div>
         <p v-if="activeTab === 'local'" class="rec-notice">
           <i class="ri-information-line" /> 只在你这台电脑上可见
@@ -43,6 +47,7 @@
     </div>
     <div class="rec-tab-divider" />
 
+    <div class="rec-body">
     <div v-if="loading" class="rec-loading">加载中...</div>
     <div v-else-if="groups.length || visibleAssistant.length" class="rec-grid">
       <div v-for="a in visibleAssistant" :key="'assist-' + a.id" class="rec-card">
@@ -122,6 +127,7 @@
       <div class="rec-empty-title">暂无录制内容</div>
       <div class="rec-empty-sub">{{ emptyHint }}</div>
     </div>
+    </div>
 
     <MeetingAssistant
       v-if="replayAssistant"
@@ -165,12 +171,13 @@ const router = useRouter()
 interface Tab {
   label: string
   value: string
+  icon: string
 }
 
 const tabs: Tab[] = [
-  { label: '全部录制', value: '' },
-  { label: '云端录制', value: 'cloud' },
-  { label: '本地录制', value: 'local' },
+  { label: '全部录制', value: '', icon: 'ri-folder-line' },
+  { label: '云端录制', value: 'cloud', icon: 'ri-cloud-line' },
+  { label: '本地录制', value: 'local', icon: 'ri-hard-drive-2-line' },
 ]
 
 const activeTab = ref('')
@@ -235,7 +242,8 @@ function humanizeSize(bytes: number) {
 // 墓碑行（media_deleted）由服务端摘掉，所以前端一次请求就够一屏：
 // 之前为了躲墓碑把整个目录循环拉平，条目一多就会顶到 axios 的 10 秒上限（第 35 项）。
 // 一页 = 20 **场**（不是 20 路）：后端分页单位已跟着卡片改，见契约 ADR-0081。
-const REC_PAGE_SIZE = 20
+/** 首屏少拉一些，先出卡片再翻页，避免一次等太多。 */
+const REC_PAGE_SIZE = 10
 
 // 本地录制这一栏的真源是**这台浏览器自己**：文件是这台机器录的，后端从来不知道它们存在，
 // 所以这里不问接口，读本机清单（第 33 项"一条记录都没有"的根因就是之前去问了后端）。
@@ -305,14 +313,12 @@ async function loadLocalRows(): Promise<RecordingRow[]> {
   const filtered = mine
     .filter((x) => !kw || x.title.toLowerCase().includes(kw) || x.fileName.toLowerCase().includes(kw))
     .filter((x) => !cutoff || x.startedAt >= cutoff)
-  // 逐条探 blobs store，标记分片已被浏览器回收的条目
-  const dataFlags = await Promise.all(filtered.map((x) => hasLocalData(x)))
-  return filtered.map((x, i) => {
+  // 先出清单（默认可用），分片探盘延后到空闲时段，避免进页就扫全盘
+  const rows = filtered.map((x) => {
     const desc = describeLocalRow(x)
     return {
       recordingId: x.id,
       meetingId: 'local',
-      // 会话头里那个号就是当时入会用的三方号（录制只可能发生在已入会之后），从前这里把它丢了
       meetingNo: x.meetingNo,
       title: x.title,
       participant: desc.participant,
@@ -323,17 +329,51 @@ async function loadLocalRows(): Promise<RecordingRow[]> {
       deletable: recordingIsMine(x),
       startedAt: new Date(x.startedAt).toISOString(),
       durationSec: x.durationSec,
-      // 契约里 meetingStartedAt/meetingSpanSec 是 HTTP 线格式恒出现的键（同场聚合）。本机条目
-      // 一条就是一场（`recordingRows.ts` 那句"它一条就是一场"），聚合值就是它自己 —— 如实填，
-      // 不是编造；分组卡片的兜底路径（缺字段时按已加载行推）因此对本地行不再触发。
       meetingStartedAt: new Date(x.startedAt).toISOString(),
       meetingSpanSec: x.durationSec,
       fileSizeBytes: x.sizeBytes,
       playbackUrl: '',
       downloadUrl: '',
-      dataMissing: !dataFlags[i],
+      dataMissing: false,
     }
   })
+  void deferProbeLocalData(filtered, rows)
+  return rows
+}
+
+async function deferProbeLocalData(
+  source: LocalRecording[],
+  rows: RecordingRow[],
+) {
+  const seq = loadSeq
+  const applyMissing = (id: string) => {
+    if (seq !== loadSeq) return
+    const mark = (list: RecordingRow[]) =>
+      list.map((r) => (r.recordingId === id ? { ...r, dataMissing: true } : r))
+    localRows.value = mark(localRows.value)
+    if (activeTab.value === 'local' || activeTab.value === '') {
+      list.value = mark(list.value)
+    }
+  }
+  const probeOne = async (i: number) => {
+    if (seq !== loadSeq) return
+    const ok = await hasLocalData(source[i])
+    if (!ok) applyMissing(rows[i].recordingId)
+  }
+  // 首屏约 4 条立刻探；其余等空闲再扫
+  const eager = Math.min(4, source.length)
+  await Promise.all(Array.from({ length: eager }, (_, i) => probeOne(i)))
+  for (let i = eager; i < source.length; i++) {
+    if (seq !== loadSeq) return
+    await new Promise<void>((resolve) => {
+      const ric = (window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      }).requestIdleCallback
+      if (ric) ric(() => resolve(), { timeout: 1200 })
+      else setTimeout(() => resolve(), 80)
+    })
+    await probeOne(i)
+  }
 }
 
 async function load(append = false) {
@@ -392,10 +432,11 @@ async function load(append = false) {
       pageNum.value = 1
     }
   } finally {
-    if (seq === loadSeq && activeTab.value !== 'local') {
-      await loadAssistantCards(seq)
-    }
+    // 先亮出云端/本机卡片，助手录制在后台逐条补齐，避免整页卡住。
     if (seq === loadSeq) loading.value = false
+    if (seq === loadSeq && activeTab.value !== 'local') {
+      void loadAssistantCards(seq)
+    }
   }
 }
 
@@ -409,50 +450,83 @@ async function loadAssistantCards(seq: number) {
     return
   }
   try {
-    const [ended, running] = await Promise.all([
-      getMeetingList({ pageNum: 1, pageSize: 100, status: 'ended' }),
-      getMeetingList({ pageNum: 1, pageSize: 20, status: 'running' }),
-    ])
-    if (seq !== loadSeq) return
-    const meetings: MeetingVo[] = [...(running.rows || []), ...(ended.rows || [])]
-    const queue = meetings.filter((m) => m.id)
+    // 先扫最近一小批，出卡后再往后翻，避免一次拉 100 场再等助手探完。
     const found: AssistantCard[] = []
-    const worker = async () => {
-      while (queue.length && seq === loadSeq) {
-        const meeting = queue.shift()
-        if (!meeting) return
-        try {
-          const res = await assistantRequest(
-            `meetings/${meeting.id}/state`,
-            {},
-            meeting.meetingNo || undefined,
-          )
-          const data = (await res.json()) as {
-            files?: Array<{ status?: string; bytes?: number; kind?: string }>
-          }
-          const files = (data.files || []).filter((f) => f.status === 'ready' || f.status === 'writing')
-          if (!files.length || seq !== loadSeq) continue
-          const video = files.filter((f) => f.kind === 'camera' || f.kind === 'screen').length
-          const audio = files.filter((f) => f.kind === 'microphone').length
-          const parts: string[] = []
-          if (video) parts.push(`${video} 路画面`)
-          if (audio) parts.push(`${audio} 路声音`)
-          if (!parts.length) parts.push(`${files.length} 份`)
-          found.push({
-            id: Number(meeting.id),
-            meetingNo: meeting.meetingNo || '',
-            title: meeting.title || '未命名会议',
-            startedAt: meeting.startedAt || meeting.startTime || '',
-            fileCount: files.length,
-            bytes: files.reduce((sum, f) => sum + (Number(f.bytes) || 0), 0),
-            summary: parts.join(' · '),
-          })
-        } catch {
-          /* 没参加过或助手没有这场录制 */
-        }
+    const seen = new Set<number | string>()
+    const pushCard = (card: AssistantCard) => {
+      found.push(card)
+      if (seq === loadSeq) {
+        assistantCards.value = [...found].sort(
+          (a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt),
+        )
       }
     }
-    await Promise.all([worker(), worker(), worker(), worker()])
+    const probeMeeting = async (meeting: MeetingVo) => {
+      if (!meeting.id || seen.has(meeting.id)) return
+      seen.add(meeting.id)
+      try {
+        const res = await assistantRequest(
+          `meetings/${meeting.id}/state`,
+          {},
+          meeting.meetingNo || undefined,
+        )
+        const data = (await res.json()) as {
+          files?: Array<{ status?: string; bytes?: number; kind?: string }>
+        }
+        const files = (data.files || []).filter(
+          (f) => f.status === 'ready' || f.status === 'writing',
+        )
+        if (!files.length || seq !== loadSeq) return
+        const video = files.filter((f) => f.kind === 'camera' || f.kind === 'screen').length
+        const audio = files.filter((f) => f.kind === 'microphone').length
+        const parts: string[] = []
+        if (video) parts.push(`${video} 路画面`)
+        if (audio) parts.push(`${audio} 路声音`)
+        if (!parts.length) parts.push(`${files.length} 份`)
+        pushCard({
+          id: Number(meeting.id),
+          meetingNo: meeting.meetingNo || '',
+          title: meeting.title || '未命名会议',
+          startedAt: meeting.startedAt || meeting.startTime || '',
+          fileCount: files.length,
+          bytes: files.reduce((sum, f) => sum + (Number(f.bytes) || 0), 0),
+          summary: parts.join(' · '),
+        })
+      } catch {
+        /* 没参加过或助手没有这场录制 */
+      }
+    }
+    const drain = async (meetings: MeetingVo[], concurrency = 3) => {
+      const queue = meetings.filter((m) => m.id)
+      const worker = async () => {
+        while (queue.length && seq === loadSeq) {
+          const meeting = queue.shift()
+          if (!meeting) return
+          await probeMeeting(meeting)
+        }
+      }
+      await Promise.all(Array.from({ length: concurrency }, () => worker()))
+    }
+
+    const running = await getMeetingList({ pageNum: 1, pageSize: 20, status: 'running' })
+    if (seq !== loadSeq) return
+    await drain(running.rows || [])
+
+    // 已结束会议只探最近 1 页，避免助手 state N+1 风暴；更多可后续接列表标记
+    const ASSIST_PAGE = 12
+    for (let page = 1; page <= 1 && seq === loadSeq; page++) {
+      const ended = await getMeetingList({
+        pageNum: page,
+        pageSize: ASSIST_PAGE,
+        status: 'ended',
+      })
+      if (seq !== loadSeq) return
+      const rows = ended.rows || []
+      if (!rows.length) break
+      await drain(rows)
+      if (rows.length < ASSIST_PAGE) break
+    }
+
     if (seq !== loadSeq) return
     found.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
     assistantCache = found
@@ -819,14 +893,15 @@ onMounted(() => {
 
 <style scoped>
 .rec-page {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 0 0 24px;
   box-sizing: border-box;
 }
 
 .rec-topbar {
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -868,6 +943,17 @@ onMounted(() => {
   transition: none;
 }
 
+.rec-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rec-tab-label i {
+  font-size: 16px;
+  line-height: 1;
+}
+
 .rec-tab::after {
   content: "";
   width: 100%;
@@ -892,9 +978,19 @@ onMounted(() => {
 }
 
 .rec-tab-divider {
+  flex: 0 0 auto;
   height: 1px;
   background: var(--border-color);
   margin: 4px 0 0;
+}
+
+.rec-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 24px;
+  scrollbar-gutter: stable;
 }
 
 .rec-toolbar-right {
@@ -1204,7 +1300,7 @@ onMounted(() => {
 }
 
 @media (max-width: 767px) {
-  .rec-page {
+  .rec-body {
     padding-bottom: calc(16px + var(--safe-bottom, 0px));
   }
   .rec-topbar {

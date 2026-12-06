@@ -9,11 +9,11 @@ import time
 import numpy as np
 
 
-# 100 ms 一帧。连续说话每 1 秒先出一段，停顿 300 ms 就收束，不再等整句结束。
-PARTIAL_FRAMES = 10
-QUIET_FRAMES = 3
-MIN_SPOKEN = 3
-MAX_FRAMES = 16
+# 100 ms 一帧。优先等停顿收束整句；连续长说才中途切片，避免「yeah / 是的」碎片与半截话。
+PARTIAL_FRAMES = 25  # 约 2.5s 才允许中途出段
+QUIET_FRAMES = 5  # 停顿约 500ms 收束
+MIN_SPOKEN = 5
+MAX_FRAMES = 45  # 最长约 4.5s 强制切段
 
 
 def utterances(source):
@@ -29,7 +29,7 @@ def utterances(source):
         frame = np.frombuffer(data[: len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768
         if not frame.size:
             continue
-        audible = float(np.sqrt(np.mean(frame * frame))) > 0.006
+        audible = float(np.sqrt(np.mean(frame * frame))) > 0.008
         if not frames:
             if not audible:
                 continue
@@ -38,7 +38,8 @@ def utterances(source):
         spoken += int(audible)
         quiet = 0 if audible else quiet + 1
         phrase_done = quiet >= QUIET_FRAMES or len(frames) >= MAX_FRAMES
-        slice_ready = audible and len(frames) >= PARTIAL_FRAMES
+        # 仅在持续有声较长时才中途切片，减少半截句与口头禅噪声。
+        slice_ready = audible and len(frames) >= PARTIAL_FRAMES and spoken >= 12
         if spoken >= MIN_SPOKEN and (phrase_done or slice_ready):
             yield started, np.concatenate(frames)
             frames = []

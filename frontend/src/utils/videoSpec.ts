@@ -34,10 +34,13 @@ export interface VideoSpec {
  */
 export function normalizeVideoSpec(w: number, h: number, fps: number): VideoSpec {
   if (!w || !h) return { width: w, height: h, fps: Math.min(Math.round(fps) || 0, 25) }
+  // 手机竖屏常是 720×1280：三方档位按横屏声明。用长边×短边去套档，元数据始终报横屏。
+  const longSide = Math.max(w, h)
+  const shortSide = Math.min(w, h)
   let width = ALLOWED_RES[ALLOWED_RES.length - 1][0]
   let height = ALLOWED_RES[ALLOWED_RES.length - 1][1]
   for (const [aw, ah] of ALLOWED_RES) {
-    if (w >= aw && h >= ah) {
+    if (longSide >= aw && shortSide >= ah) {
       width = aw
       height = ah
       break

@@ -18,23 +18,25 @@
             <span>卫通会议</span>
           </div>
         </Transition>
-        <svg class="im-mark" viewBox="0 0 20 20" aria-hidden="true">
+        <svg
+          class="im-mark"
+          viewBox="0 0 20 20"
+          aria-hidden="true"
+          focusable="false"
+        >
           <rect
-            x="1.8"
-            y="5.1"
-            width="11.2"
-            height="9.8"
-            rx="2.4"
+            x="2"
+            y="5"
+            width="11"
+            height="10"
+            rx="2"
             fill="none"
             stroke="currentColor"
             stroke-width="1.6"
           />
           <path
-            d="M13 8.15 17.15 6.1a.7.7 0 0 1 1.05.6v6.6a.7.7 0 0 1-1.05.6L13 11.85V8.15Z"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linejoin="round"
+            d="M13.5 8.1 17.6 5.8v8.4L13.5 11.9V8.1z"
+            fill="currentColor"
           />
         </svg>
         <span class="im-title" :title="meetingStore.title || '会议'">{{
@@ -47,25 +49,7 @@
           title="复制会议号"
           @click="copyMeetingNo"
         >
-          <svg class="im-mark" viewBox="0 0 20 20" aria-hidden="true">
-            <rect
-              x="6.4"
-              y="2.6"
-              width="10.2"
-              height="12.2"
-              rx="2.3"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-            />
-            <path
-              d="M5.2 6.1A2.2 2.2 0 0 0 3.4 8.2v7.2A2.2 2.2 0 0 0 5.6 17.6h7"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-            />
-          </svg>
+          <i class="im-mark ri-hashtag" aria-hidden="true" />
           {{ meetingStore.meetingNo }}
         </button>
         <button
@@ -221,11 +205,13 @@
         :class="[
           'im-stage-' + layout,
           {
-            'is-sharing': !!shareStreamId,
+            'is-sharing': !!shareStreamId || sharing,
+            'is-spotlight': layout === 'grid' && gridSpotlight,
             'im-stage-voice': isVoiceMode,
             'im-stage-share-mode': isShareMode,
           },
         ]"
+        :style="gridStageStyle"
         @mouseenter="revealStatBar"
       >
         <!-- 语音对讲：不排视频宫格，中央展示对方头像/名称 + 卫通云连接效果 -->
@@ -368,17 +354,17 @@
             <div class="voice-duplex" role="group" aria-label="双工方式">
               <button
                 type="button"
-                :class="{ on: talkDuplex === 'half' }"
-                @click="setTalkDuplex('half')"
-              >
-                <i class="ri-mic-2-line" /> 半双工
-              </button>
-              <button
-                type="button"
                 :class="{ on: talkDuplex === 'full' }"
                 @click="setTalkDuplex('full')"
               >
                 <i class="ri-chat-voice-line" /> 全双工
+              </button>
+              <button
+                type="button"
+                :class="{ on: talkDuplex === 'half' }"
+                @click="setTalkDuplex('half')"
+              >
+                <i class="ri-mic-2-line" /> 半双工
               </button>
             </div>
             <button
@@ -470,8 +456,13 @@
                 'is-inmain': !!r.inMain,
                 focused: focusKeyOf(r) !== '' && focusKeyOf(r) === focusedId,
                 'im-tile-share': !!r.streamId && r.streamId === shareStreamId,
+                'im-tile-spotlight':
+                  gridSpotlight &&
+                  focusKeyOf(r) !== '' &&
+                  focusKeyOf(r) === focusedId,
               }"
               @click="rowClick(r)"
+              @dblclick.stop="rowDblClick(r)"
             >
               <!-- 第4项：有可播视频流就出画面，没有视频（未开摄像头/无 active publication）才居中头像。
                缩略条里"此刻占着主画面"那一格是同一位的镜像格：镜像主画面那块画布/本地预览流，
@@ -590,16 +581,6 @@
                     >主持人</span
                   >
                   <span v-if="r.isSelf" class="im-chip im-chip-self">我</span>
-                  <span
-                    v-if="r.speaking && !r.strip"
-                    class="im-chip im-chip-speak"
-                    >正在讲话</span
-                  >
-                  <span
-                    v-if="r.handRaised && !r.strip"
-                    class="im-chip im-chip-hand"
-                    >举手</span
-                  >
                 </div>
                 <!-- 原型顶部排列的缩略条（15/16_meeting_top*.png）这一行是**带标签的两列**
                  「总发送速率 / 1.25 Mbps」，宫格与成员面板才是「↑1.25Mbps ↓3.82Mbps」。
@@ -626,6 +607,14 @@
                   selfIssueText
                 }}</span>
                 <span v-else-if="r.error" class="im-off">{{ r.error }}</span>
+              </div>
+              <div
+                v-if="r.handRaised"
+                class="im-hand-raise"
+                title="正在举手"
+              >
+                <i class="ri-hand" aria-hidden="true" />
+                <span>举手</span>
               </div>
               <div v-if="r.speaking" class="im-speaking" />
               <div
@@ -924,14 +913,6 @@
           /><span>{{ speakerMuted ? "开启声音" : "关闭声音" }}</span>
         </button>
         <button
-          v-if="handheld"
-          class="im-btn"
-          :class="{ 'im-btn-on': speakerRoute !== 'earpiece' }"
-          @click="toggleOutputRoute"
-        >
-          <i :class="routeIcon" /><span>{{ routeLabel }}</span>
-        </button>
-        <button
           v-if="!isVoiceMode"
           class="im-btn"
           :class="{
@@ -1005,32 +986,53 @@
         </button>
         <div class="im-react">
           <button
+            ref="reactBtnRef"
             type="button"
             class="im-btn"
             :class="{ 'im-btn-on': selfHandRaised }"
-            @click="reactOpen = !reactOpen"
+            :aria-expanded="reactOpen"
+            @click="toggleReactPop"
           >
-            <i class="ri-emotion-happy-line" /><span>{{
-              selfHandRaised ? "举手中" : "回应"
-            }}</span>
+            <i
+              :class="
+                selfHandRaised ? 'ri-hand' : 'ri-emotion-happy-line'
+              "
+            /><span>{{ selfHandRaised ? "举手中" : "回应" }}</span>
           </button>
-          <div v-if="reactOpen" class="im-react-pop">
-            <button
-              type="button"
-              :class="{ on: selfHandRaised }"
-              @click="toggleHand"
+          <Teleport to="body">
+            <div
+              v-if="reactOpen"
+              class="im-react-scrim"
+              @click="reactOpen = false"
+            />
+            <div
+              v-if="reactOpen"
+              class="im-react-pop is-portal"
+              :style="reactPopStyle"
+              role="menu"
             >
-              {{ selfHandRaised ? "放下手" : "举手" }}
-            </button>
-            <button
-              v-for="emoji in reactionChoices"
-              :key="emoji"
-              type="button"
-              @click="sendReaction(emoji)"
-            >
-              {{ emoji }}
-            </button>
-          </div>
+              <button
+                type="button"
+                class="im-react-hand"
+                :class="{ on: selfHandRaised }"
+                role="menuitem"
+                @click="toggleHand"
+              >
+                <i class="ri-hand" aria-hidden="true" />
+                {{ selfHandRaised ? "放下手" : "举手" }}
+              </button>
+              <button
+                v-for="emoji in reactionChoices"
+                :key="emoji"
+                type="button"
+                class="im-react-emoji"
+                role="menuitem"
+                @click="sendReaction(emoji)"
+              >
+                {{ emoji }}
+              </button>
+            </div>
+          </Teleport>
         </div>
         <el-dropdown
           v-if="!isCompact"
@@ -1147,14 +1149,6 @@
               >
               <el-dropdown-item command="stats"
                 ><i class="ri-signal-tower-line" /> 传输状态</el-dropdown-item
-              >
-              <el-dropdown-item
-                v-if="!handheld && headsetAvailable"
-                command="headset"
-                ><i class="ri-headphone-line" />
-                {{
-                  speakerRoute === "headset" ? "切回扬声器" : "切到耳机"
-                }}</el-dropdown-item
               >
               <el-dropdown-item command="settings" divided
                 ><i class="ri-settings-3-line" /> 设置</el-dropdown-item
@@ -1423,6 +1417,7 @@ import {
   onPlaybackBlocked,
   outputRoute,
   resumeRemotePlayback,
+  setMicCaptureActive,
   setOutputRoute,
 } from "@/utils/playbackOutput";
 import {
@@ -1501,7 +1496,11 @@ import { probeNetwork, gradeNet, type NetProbe } from "@/utils/mediaTest";
 type LayoutId = "top" | "grid" | "right";
 type DockId = "none" | "members" | "chat" | "stats";
 import {
-  readDelivery,
+  isAdaptiveDelivery,
+  pickAdaptiveMode,
+  readAdaptiveEffective,
+  resolveDeliveryForPublish,
+  writeAdaptiveEffective,
   type VideoDelivery,
   type VideoKind,
 } from "@/utils/videoDelivery";
@@ -1722,6 +1721,30 @@ const media = useMediaSettings();
 const { isPhone, isTablet, isCompact } = useViewport();
 const faceRoi = useFaceEnhancement();
 const whip = useWhipPublish(() => meetingId);
+
+// 采集先出原始画面；虚化/增强后台就绪后再换本地预览与已发布轨，缩短快速会议首帧等待。
+const stopProcessedVideoWatch = media.onProcessedLocalVideo((processed) => {
+  if (!admitted.value) return;
+  selfStream.value = processed;
+  bindSelfVideoLiveEvents(processed);
+  faceRoi.attachStream(processed);
+  if (selfRef.value) attachSelf(selfRef.value);
+  refreshSelfVideoLive();
+  if (!canPublish.value || !cameraOn.value) return;
+  const vt = processed.getVideoTracks().find((t) => t.readyState === "live");
+  if (!vt) return;
+  void (async () => {
+    try {
+      if (whip.published() && whip.canReplaceVideoTrack(vt)) {
+        await whip.replaceVideoTrack(vt);
+      } else if (whip.published()) {
+        await publishCamera();
+      }
+    } catch (e) {
+      console.warn("[whip] 处理后画面换轨失败", e);
+    }
+  })();
+});
 // 屏幕共享必须用独立的发布实例：useWhipPublish 单实例 publish() 会先 unpublish() 关掉上一条，
 // 复用 whip 会让"开共享"把摄像头发布一起顶掉。后端 publications 按 mediaKind 分轨、各自去重。
 const whipScreen = useWhipPublish(() => meetingId);
@@ -1761,8 +1784,11 @@ function pickLayout(v: LayoutId) {
 /** 手机竖屏强制宫格：顶部/右侧排列会把主画面压成一条。切回桌面后仍尊重用户上次选择。 */
 watch(
   isPhone,
-  (phone) => {
-    if (phone && layout.value !== "grid") layout.value = "grid";
+  (phone, wasPhone) => {
+    if (!phone) return;
+    // 仅在切入手机态（含首屏）时强制一次，避免地址栏高度抖动反复改 layout / 重建播放器。
+    if (wasPhone === true) return;
+    if (layout.value !== "grid") layout.value = "grid";
   },
   { immediate: true },
 );
@@ -1806,6 +1832,8 @@ const audioPlayers = new Map<
 const audioLegKind = ref<Record<string, "whep" | "direct">>({});
 const streamError = ref<Record<string, string>>({});
 const focusedId = ref("");
+/** 宫格双击放大：把当前聚焦格顶成主画面，再双击收回。 */
+const gridSpotlight = ref(false);
 const stageNotice = ref("");
 const selfStream = ref<MediaStream | null>(null);
 const shareStream = ref<MediaStream | null>(null);
@@ -1822,20 +1850,6 @@ const dualBusy = ref(false);
 const secondaryStream = ref<MediaStream | null>(null);
 let knownHeadsetIds = new Set<string>();
 let latestHeadset: HeadsetRoute | null = null;
-const routeLabel = computed(() =>
-  speakerRoute.value === "headset"
-    ? "耳机"
-    : speakerRoute.value === "earpiece"
-      ? "听筒"
-      : "扬声器",
-);
-const routeIcon = computed(() =>
-  speakerRoute.value === "headset"
-    ? "ri-headphone-line"
-    : speakerRoute.value === "earpiece"
-      ? "ri-customer-service-2-line"
-      : "ri-volume-up-line",
-);
 const playbackBlocked = ref(false);
 let deviceChangeTimer: number | null = null;
 let stopPlaybackWatch: (() => void) | null = null;
@@ -1850,33 +1864,6 @@ async function toggleSpeaker() {
   speakerMuted.value = !speakerMuted.value;
   await syncHeard(speakerMuted.value, activeSpeakerSinkId.value);
   if (playbackBlocked.value) await unlockPlayback();
-}
-
-function toggleOutputRoute() {
-  if (headsetAvailable.value) {
-    const order = ["loudspeaker", "headset", "earpiece"] as const;
-    const idx = order.indexOf(speakerRoute.value as (typeof order)[number]);
-    const next = order[(idx + 1) % order.length];
-    if (next === "headset") {
-      void useHeadset("manual");
-      return;
-    }
-    void leaveHeadset(next);
-    return;
-  }
-  const next =
-    speakerRoute.value === "loudspeaker" ? "earpiece" : "loudspeaker";
-  speakerRoute.value = next;
-  setOutputRoute(next);
-  void resumeRemotePlayback();
-}
-
-function toggleHeadset() {
-  if (speakerRoute.value === "headset") {
-    void leaveHeadset("loudspeaker");
-    return;
-  }
-  void useHeadset("manual");
 }
 
 async function unlockPlayback() {
@@ -2475,6 +2462,48 @@ const stageGroups = computed<MemberRow[][]>(() => {
   return rows.length ? [rows.slice(0, -1), [rows[rows.length - 1]]] : [];
 });
 
+/**
+ * 宫格行列：参照腾讯会议按人数自适应铺满舞台，避免固定两列 + 固定高度把单格挤到角落。
+ * 桌面宫格末尾还有「邀请」格，一并计入。
+ */
+function pickGridShape(n: number): { cols: number; rows: number } {
+  const count = Math.max(1, n);
+  if (count <= 1) return { cols: 1, rows: 1 };
+  if (count === 2) return { cols: 2, rows: 1 };
+  if (count <= 4) return { cols: 2, rows: 2 };
+  if (count <= 6) return { cols: 3, rows: 2 };
+  if (count <= 9) return { cols: 3, rows: 3 };
+  if (count <= 12) return { cols: 4, rows: 3 };
+  if (count <= 16) return { cols: 4, rows: 4 };
+  const cols = Math.min(6, Math.ceil(Math.sqrt(count)));
+  return { cols, rows: Math.ceil(count / cols) };
+}
+
+const gridCellCount = computed(() => {
+  if (layout.value !== "grid") return 0;
+  // 手机隐藏邀请格；桌面宫格始终带一格邀请。
+  const invite = isPhone.value ? 0 : 1;
+  return Math.max(1, joinedRows.value.length + invite);
+});
+
+const gridShape = computed(() => {
+  if (isPhone.value) {
+    const n = Math.max(1, joinedRows.value.length);
+    return { cols: 1, rows: n };
+  }
+  return pickGridShape(gridCellCount.value);
+});
+
+const gridStageStyle = computed<Record<string, string> | undefined>(() => {
+  if (layout.value !== "grid" || gridSpotlight.value || shareStreamId.value || sharing.value) {
+    return undefined;
+  }
+  return {
+    "--im-grid-cols": String(gridShape.value.cols),
+    "--im-grid-rows": String(gridShape.value.rows),
+  };
+});
+
 // 只有右侧排列展开面板时，成员缩略图才挂面板 canvas；主画面已占用的那路流不能有第二个解码器。
 // 自己那格例外：它放的是本地预览（srcObject 直接指到采集流），不占解码器，
 // 原型里主画面是张三时、成员栏张三那一格也是同一张画面。
@@ -2579,12 +2608,42 @@ function showAvatar(r: MemberRow): boolean {
 /**
  * 重新问一次本端轨的真实状态。判据是「这条轨现在出不出画面」，不是「用户想不想开摄像头」，
  * 也不是「推没推得出去」——发布失败时本地画面照样该显示。
+ *
+ * 手机开摄像头时轨会短暂反复 mute/unmute（对焦/曝光），若立刻藏 video 就会闪烁并露出头像。
+ * 已出过画面后，短暂 muted 仍保持显示；持续 muted 才回落头像。
  */
+let selfMuteHideTimer: number | null = null;
 function refreshSelfVideoLive() {
   const track =
     selfStream.value?.getVideoTracks().find((t) => t.readyState === "live") ??
     null;
-  selfVideoLive.value = !!track && track.enabled && !track.muted;
+  if (!track || !track.enabled) {
+    if (selfMuteHideTimer !== null) {
+      window.clearTimeout(selfMuteHideTimer);
+      selfMuteHideTimer = null;
+    }
+    selfVideoLive.value = false;
+    return;
+  }
+  if (!track.muted) {
+    if (selfMuteHideTimer !== null) {
+      window.clearTimeout(selfMuteHideTimer);
+      selfMuteHideTimer = null;
+    }
+    selfVideoLive.value = true;
+    if (selfRef.value) attachSelf(selfRef.value);
+    return;
+  }
+  if (!selfVideoLive.value) return;
+  if (selfMuteHideTimer !== null) return;
+  selfMuteHideTimer = window.setTimeout(() => {
+    selfMuteHideTimer = null;
+    const t =
+      selfStream.value
+        ?.getVideoTracks()
+        .find((x) => x.readyState === "live") ?? null;
+    if (t && t.enabled && t.muted) selfVideoLive.value = false;
+  }, 1600);
 }
 
 /**
@@ -2595,6 +2654,10 @@ function refreshSelfVideoLive() {
 function bindSelfVideoLiveEvents(stream: MediaStream) {
   selfLiveCleanup?.();
   selfLiveCleanup = null;
+  if (selfMuteHideTimer !== null) {
+    window.clearTimeout(selfMuteHideTimer);
+    selfMuteHideTimer = null;
+  }
   const track = stream.getVideoTracks()[0];
   if (!track) return;
   const sync = () => refreshSelfVideoLive();
@@ -2606,6 +2669,9 @@ function bindSelfVideoLiveEvents(stream: MediaStream) {
     track.removeEventListener("unmute", sync);
     track.removeEventListener("ended", sync);
   };
+  // 手机首帧前常先 muted：先按 live+enabled 露出预览，避免整格黑到 unmute。
+  selfVideoLive.value = track.enabled && track.readyState === "live";
+  if (selfVideoLive.value && selfRef.value) attachSelf(selfRef.value);
 }
 
 /**
@@ -2633,6 +2699,22 @@ function specText(r: MemberRow) {
 function rowClick(r: MemberRow) {
   if (r.isSelf) focusSelf();
   else if (r.streamId) void focus(r.streamId);
+}
+
+/** 宫格双击放大/收回；手机双击同样走 dblclick。 */
+function rowDblClick(r: MemberRow) {
+  const key = focusKeyOf(r);
+  if (!key) return;
+  if (layout.value !== "grid") {
+    rowClick(r);
+    return;
+  }
+  if (gridSpotlight.value && focusedId.value === key) {
+    gridSpotlight.value = false;
+    return;
+  }
+  rowClick(r);
+  gridSpotlight.value = true;
 }
 
 function focusRow(key: string) {
@@ -2913,7 +2995,6 @@ type MoreCmd =
   | "local-rec"
   | "cloud-rec"
   | "settings"
-  | "headset"
   | "end";
 
 const annotating = ref(false);
@@ -2966,7 +3047,6 @@ function onMoreCommand(cmd: string | number | object) {
   else if (c === "local-rec") void rsToggle().then(handleRecordResult);
   else if (c === "cloud-rec") void toggleCloudRecord();
   else if (c === "settings") showSettings.value = true;
-  else if (c === "headset") toggleHeadset();
   else if (c === "end") void endAll();
 }
 
@@ -3070,6 +3150,7 @@ async function loadInitial() {
 async function probeNet() {
   const p = await probeNetwork();
   net.value = p.ok ? { ...p, ...gradeNet(p.rttMs) } : null;
+  void maybeAdaptDelivery();
 }
 
 function startTicker() {
@@ -3450,6 +3531,8 @@ async function publishMicrophone(): Promise<boolean> {
   const at = await ensureLiveMicTrack();
   if (!at) return false;
   at.enabled = true;
+  setMicCaptureActive(true);
+  keepLoudspeakerOnHandheld();
   // 系统拔插耳机或麦克风被其它程序抢占导致音轨意外 ended 时，自动补采并重推，避免 UI 显示开麦但对方无声。
   const onEnded = () => {
     at.removeEventListener("ended", onEnded);
@@ -3582,6 +3665,7 @@ async function toggleMic() {
     } else {
       stopSpeaking();
       selfStream.value?.getAudioTracks().forEach((t) => (t.enabled = false));
+      setMicCaptureActive(false);
       await pushMediaState();
       await whipAudio.unpublish();
     }
@@ -4067,7 +4151,10 @@ async function captureMeetingScreen() {
 }
 
 function deliveryFor(kind: VideoKind) {
-  return readDelivery(userStore.userInfo?.username || "", kind);
+  return resolveDeliveryForPublish(
+    userStore.userInfo?.username || "",
+    kind,
+  );
 }
 async function applyVideoDelivery(
   kind: VideoKind,
@@ -4087,6 +4174,63 @@ async function applyVideoDelivery(
     await publisher.republishVideo(id, value);
   }
   return true;
+}
+
+/** 网络自适应：按视频源独立滞回，探测确认两次且冷却 12s 再切，避免来回抖。 */
+const adaptiveState: Record<
+  VideoKind,
+  { pending: "original" | "cloud" | ""; hits: number; switchedAt: number }
+> = {
+  camera: { pending: "", hits: 0, switchedAt: 0 },
+  screen: { pending: "", hits: 0, switchedAt: 0 },
+};
+async function maybeAdaptDelivery() {
+  const account = userStore.userInfo?.username || "";
+  const level = (net.value?.level || "") as "good" | "fair" | "poor" | "";
+  if (!level) return;
+  for (const kind of ["camera", "screen"] as const) {
+    if (!isAdaptiveDelivery(kind)) continue;
+    if (kind === "camera" && !cameraOn.value) continue;
+    if (kind === "screen" && !sharing.value) continue;
+    const state = adaptiveState[kind];
+    const current = readAdaptiveEffective(kind);
+    const next = pickAdaptiveMode(level, current);
+    if (next === current) {
+      state.pending = "";
+      state.hits = 0;
+      continue;
+    }
+    if (state.pending !== next) {
+      state.pending = next;
+      state.hits = 1;
+      continue;
+    }
+    state.hits += 1;
+    if (state.hits < 2) continue;
+    if (Date.now() - state.switchedAt < 12_000) continue;
+    state.switchedAt = Date.now();
+    state.pending = "";
+    state.hits = 0;
+    writeAdaptiveEffective(kind, next);
+    const value = resolveDeliveryForPublish(account, kind);
+    try {
+      await applyVideoDelivery(kind, value);
+      stageNotice.value =
+        next === "cloud"
+          ? "网络变差，已平滑切到压缩转发"
+          : "网络恢复，已切回原始转发";
+      window.setTimeout(() => {
+        if (
+          stageNotice.value.startsWith("网络变差") ||
+          stageNotice.value.startsWith("网络恢复")
+        ) {
+          stageNotice.value = "";
+        }
+      }, 3200);
+    } catch (e) {
+      console.warn("[delivery] 自适应切换失败", e);
+    }
+  }
 }
 function resolveLaunchKind(): string {
   const k = (
@@ -4454,6 +4598,17 @@ function onVoicePerson(id: string) {
   void toggleTalkGroup(id, !talkGroupIds.value.includes(id));
 }
 
+async function ensureVoiceMicOpen(force = false) {
+  if (!isVoiceMode.value || !admitted.value) return;
+  if (!inTalkAudience(myId.value)) return;
+  if (talkFloor.value.duplex === "half") return;
+  if (micMissing.value) return;
+  if (micOn.value && whipAudio.published()) return;
+  // 非强制时尊重用户主动静音；半双工→全双工恢复用 force。
+  if (!force && !micOn.value) return;
+  await openMicForTalk();
+}
+
 async function setTalkDuplex(duplex: TalkDuplex) {
   if (
     (talkScope.value === "individual" && !talkTargetId.value) ||
@@ -4470,7 +4625,13 @@ async function setTalkDuplex(duplex: TalkDuplex) {
   const prev = talkDuplex.value;
   talkDuplex.value = duplex;
   const ok = await pushTalkConfig();
-  if (!ok) talkDuplex.value = prev;
+  if (!ok) {
+    talkDuplex.value = prev;
+    return;
+  }
+  // 半双工空闲会拆掉双方上行；切回全双工必须立刻重开麦，否则双方一直听不见。
+  if (duplex === "full") await ensureVoiceMicOpen(true);
+  else if (duplex === "half" && !holdingTalk.value) await silenceForFloor();
 }
 
 async function chooseTalkTarget(id: string) {
@@ -4533,8 +4694,7 @@ function onTalkKeyUp(ev: KeyboardEvent) {
 
 watch(
   talkFloor,
-  () => {
-    const floor = talkFloor.value;
+  (floor, prev) => {
     const outsider =
       isVoiceMode.value && floor.scope !== "all" && !inTalkAudience(myId.value);
     const lostFloor =
@@ -4544,11 +4704,31 @@ watch(
     if (
       (outsider || lostFloor) &&
       (micOn.value || whipAudio.published() || holdingTalk.value)
-    )
+    ) {
       void silenceForFloor();
+    } else if (
+      isVoiceMode.value &&
+      floor.duplex === "full" &&
+      prev?.duplex === "half" &&
+      inTalkAudience(myId.value)
+    ) {
+      void ensureVoiceMicOpen(true);
+    }
     void syncHeard(speakerMuted.value, activeSpeakerSinkId.value);
   },
   { deep: true },
+);
+
+// 语音对讲入会后确保全双工默认开麦已真正推流，避免只显示「语音已通」却没有上行。
+watch(
+  [isVoiceMode, admitted, canPublish],
+  ([voice, ready, publishable]) => {
+    if (!voice || !ready || !publishable) return;
+    if (talkFloor.value.duplex !== "full") return;
+    if (meetingStore.initialMedia.micOff) return;
+    if (whipAudio.published()) return;
+    void ensureVoiceMicOpen(true);
+  },
 );
 
 ws.onTalk((floor) => {
@@ -4557,10 +4737,50 @@ ws.onTalk((floor) => {
 
 const reactionChoices = ["👍", "👏", "😄", "❤️", "🎉", "👋"] as const;
 const reactOpen = ref(false);
+const reactBtnRef = ref<HTMLButtonElement | null>(null);
+const reactPopStyle = ref<Record<string, string>>({});
 const raisedHands = ref<Record<string, true>>({});
 const reactionBursts = ref<{ key: number; name: string; emoji: string }[]>([]);
 let reactionSeq = 0;
 const selfHandRaised = computed(() => !!raisedHands.value[myId.value]);
+
+function placeReactPop() {
+  const btn = reactBtnRef.value;
+  if (!btn) {
+    reactPopStyle.value = {};
+    return;
+  }
+  const rect = btn.getBoundingClientRect();
+  const gap = 10;
+  const centerX = rect.left + rect.width / 2;
+  reactPopStyle.value = {
+    left: `${Math.min(Math.max(centerX, 120), window.innerWidth - 120)}px`,
+    bottom: `${Math.max(12, window.innerHeight - rect.top + gap)}px`,
+    transform: "translateX(-50%)",
+  };
+}
+
+function toggleReactPop() {
+  reactOpen.value = !reactOpen.value;
+  if (reactOpen.value) {
+    nextTick(() => placeReactPop());
+  }
+}
+
+function onReactPopReposition() {
+  if (reactOpen.value) placeReactPop();
+}
+
+watch(reactOpen, (open) => {
+  if (typeof window === "undefined") return;
+  if (open) {
+    window.addEventListener("resize", onReactPopReposition);
+    window.addEventListener("scroll", onReactPopReposition, true);
+  } else {
+    window.removeEventListener("resize", onReactPopReposition);
+    window.removeEventListener("scroll", onReactPopReposition, true);
+  }
+});
 
 function participantName(id: string) {
   return participants.value.find((p) => p.id === id)?.name || "参会人";
@@ -4661,6 +4881,8 @@ const kindBadge = computed(() => {
       return "语音对讲";
     case "scheduled":
       return "预约会议";
+    case "interview":
+      return "面试";
     default:
       return "";
   }
@@ -4740,6 +4962,7 @@ function stopTicker() {
   if (telemetryTimer !== null) clearInterval(telemetryTimer);
   telemetryTimer = null;
   stopSpeaking();
+  setMicCaptureActive(false);
   void whip.unpublish();
   void whipAudio.unpublish();
   void whipScreen.unpublish();
@@ -5244,18 +5467,44 @@ async function attachAudioLeg(s: StreamVo, engine: MediaPlayer) {
   // 表现是声音间歇性消失。现在两条各试各的，两条都不通才留下最后一句原因。
   const url = mediaUrl(s.endpoints.audio);
   if (!url) return;
+  // 直连腿自己管喇叭会绕过 syncHeard；改由隐藏 <audio> 播出，才能挂 ownerId 做半双工听权。
+  const directKey = String(s.id || "").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const ensureDirectEl = () => {
+    const sel = `audio[data-direct-audio="${directKey}"]`;
+    let el = document.querySelector(sel) as HTMLAudioElement | null;
+    if (!el) {
+      el = document.createElement("audio");
+      el.dataset.directAudio = directKey;
+      el.autoplay = true;
+      el.setAttribute("playsinline", "");
+      el.style.display = "none";
+      document.body.appendChild(el);
+    }
+    el.dataset.ownerId = s.ownerId;
+    el.muted = speakerMuted.value || !canHearTalkOwner(s.ownerId);
+    if (activeSpeakerSinkId.value) {
+      void applySinkIdToElement(el, activeSpeakerSinkId.value);
+    }
+    return el;
+  };
   const player = new engine.DirectAudioPlayer({
     headers: authHeaders(),
-    // 不打开这个开关时，直连那条腿只解码、不往喇叭送，手机上就是完全没声音。
-    outputToSpeakers: true,
-    muted: speakerMuted.value,
+    outputToSpeakers: false,
+    muted: false,
     onRate: (kbps) => (audioDown.value[s.id] = kbps),
     onTraffic: (bytes) => setStreamBytes(s.id, bytes),
-    // 这一路的原始音频流：播放器回吐得了，录制才有独立音轨可录；回吐不了就不录这一路声音，
-    // 绝不拿别的元素凑成"这一路有声音"。
-    onStream: (stream) => setRemoteAudioStream(s.id, stream),
+    onStream: (stream) => {
+      setRemoteAudioStream(s.id, stream);
+      const el = ensureDirectEl();
+      el.srcObject = stream;
+      void el.play().catch(() => undefined);
+    },
   });
-  audioPlayers.set(s.id, player);
+  const stopDirect = () => {
+    player.stop();
+    document.querySelector(`audio[data-direct-audio="${directKey}"]`)?.remove();
+  };
+  audioPlayers.set(s.id, { stop: stopDirect });
   // 声音落到直连流这条腿：没有 PC，就没有"播放时刻"可比 —— 音画差从此是结构上取不到。
   audioLegKind.value = { ...audioLegKind.value, [s.id]: "direct" };
   requestAttention(s.id);
@@ -5263,12 +5512,13 @@ async function attachAudioLeg(s: StreamVo, engine: MediaPlayer) {
     .start(url)
     .then(() => {
       // 换通路换成功了，把 WHEP 那句"还在准备中"撤掉：它已经不是当前事实。
-      if (audioPlayers.get(s.id) === player) clearStreamError(s.id);
+      if (audioPlayers.get(s.id)?.stop === stopDirect) clearStreamError(s.id);
     })
     .catch((e) => {
       // 同上：不在册说明这一路已经被我们自己摘掉或被新实例顶替，那次 reject 不算这路的失败。
-      if (audioPlayers.get(s.id) !== player) return;
+      if (audioPlayers.get(s.id)?.stop !== stopDirect) return;
       // 失败必须把条目摘掉，否则这路流再也重试不了（对端稍后才开始推是常态）。
+      stopDirect();
       audioPlayers.delete(s.id);
       delete audioDown.value[s.id];
       const kind = streamFailureKind(s, e, !!url);
@@ -5807,18 +6057,45 @@ function sampleFocusRate() {
 
 watch(subscribableStreams, attachRemoteStreams, { deep: false });
 
+// 同步当前发言人到 store，离开会中页后顶栏「返回会议」横幅仍能显示。
+watch(
+  [() => ws.speakingMap.value, speakingSelf, participants, myId, myName],
+  () => {
+    if (speakingSelf.value) {
+      meetingStore.setActiveSpeakerName(myName.value || "我");
+      return;
+    }
+    const speakingId = Object.keys(ws.speakingMap.value).find(
+      (id) => ws.speakingMap.value[id] && id !== myId.value,
+    );
+    if (!speakingId) {
+      meetingStore.setActiveSpeakerName("");
+      return;
+    }
+    const name =
+      participants.value.find((p) => p.id === speakingId)?.name || "";
+    meetingStore.setActiveSpeakerName(name);
+  },
+  { deep: true },
+);
+
 // 有人开始共享屏幕 → 顶成主画面并聚焦。三方会饿着没人关注的流（实测不 focus 只有 ~70kbps、
 // 首字节 700ms+），所以既改视觉主画面，也顺带把关注上报上去。
 watch(sharing, (on) => {
   // 共享开始后主画面切到共享内容（本端看自己的屏幕轨，对端看共享流）。
+  // 手机竖屏强制宫格：不要切到 top（会把画面压成一条），靠 is-sharing CSS 放大共享格。
   if (on) {
-    layout.value = "top";
+    if (!isPhone.value) layout.value = "top";
     focusedId.value = SELF_FOCUS;
+    gridSpotlight.value = false;
+  } else if (isPhone.value) {
+    layout.value = "grid";
   }
 });
 
 watch(shareStreamId, (id) => {
   if (id && id !== focusedId.value) void focus(id);
+  if (id) gridSpotlight.value = false;
 });
 
 // 换排列会重建瓦片：canvas 是新的 DOM 元素，老播放器还画在已脱离文档的旧 canvas 上，
@@ -5831,7 +6108,8 @@ function rebuildVideoPlayers() {
   void nextTick(() => attachRemoteStreams());
 }
 
-watch(layout, () => {
+watch(layout, (v) => {
+  if (v !== "grid") gridSpotlight.value = false;
   railOpen.value = true;
   // 右侧面板只属于"右侧排列"：切到顶部/宫格时把它收掉，成员位置由排列本身决定。
   if (dock.value === "members") dock.value = "none";
@@ -5839,9 +6117,15 @@ watch(layout, () => {
 });
 
 // 右侧排列下，视频 canvas 在主画面与成员面板之间随聚焦/收展换位，播放器必须跟着重建；
-// 其余排列的 canvas 一直在瓦片上，不需要。
+// 其余排列的 canvas 一直在瓦片上，不需要。窄屏抽屉开合不重建，避免闪烁。
+let rebuildPlayersTimer: ReturnType<typeof setTimeout> | null = null;
 watch([panelVisible, focusedId], () => {
-  if (layout.value === "right") rebuildVideoPlayers();
+  if (layout.value !== "right" || isCompact.value) return;
+  if (rebuildPlayersTimer) clearTimeout(rebuildPlayersTimer);
+  rebuildPlayersTimer = setTimeout(() => {
+    rebuildPlayersTimer = null;
+    rebuildVideoPlayers();
+  }, 50);
 });
 
 // 会议结束的总出口：会话态一被清（WS 收到终态、REST 报终态、对端把会停了）就拆链路并离开，
@@ -5907,9 +6191,17 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
+  stopProcessedVideoWatch();
   window.removeEventListener("pointerdown", onMeetingPointerDown, true);
   window.removeEventListener("keydown", onTalkKeyDown);
   window.removeEventListener("keyup", onTalkKeyUp);
+  window.removeEventListener("resize", onReactPopReposition);
+  window.removeEventListener("scroll", onReactPopReposition, true);
+  reactOpen.value = false;
+  if (rebuildPlayersTimer) {
+    clearTimeout(rebuildPlayersTimer);
+    rebuildPlayersTimer = null;
+  }
   stopPlaybackWatch?.();
   document.removeEventListener("fullscreenchange", handleFullscreenChange);
   navigator.mediaDevices?.removeEventListener?.(
@@ -6358,13 +6650,31 @@ onBeforeUnmount(() => {
 }
 
 .im-stage-grid {
-  align-content: start;
+  align-content: stretch;
 }
-/* 原型宫格：558×320 两列 */
-.im-stage-grid .im-tile {
-  flex: 1 1 calc(50% - 7px);
-  height: 320px;
+/* 常态宫格：CSS Grid 按人数铺满舞台（腾讯会议风格），行列由 --im-grid-* 注入。 */
+.im-stage-grid:not(.is-spotlight):not(.is-sharing) {
+  --im-grid-cols: 2;
+  --im-grid-rows: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--im-grid-cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--im-grid-rows), minmax(0, 1fr));
+  align-content: stretch;
+  justify-items: stretch;
+  gap: 10px;
 }
+.im-stage-grid:not(.is-spotlight):not(.is-sharing) .im-stage-group.is-contents {
+  display: contents;
+}
+.im-stage-grid:not(.is-spotlight):not(.is-sharing) .im-tile {
+  flex: unset;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+/* 海康大屏式：双击放大后主格显著大于缩略格（见下方 .is-spotlight）。 */
 
 /* 宫格里的"没画面"那一格：原型用头像占位 + 一行摄像头已关闭提示，
    不是把这个人从格子里去掉。 */
@@ -6587,6 +6897,33 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 
+/* 宫格双击放大（海康大屏风格）：主格占大部分舞台，其余缩成底栏缩略。 */
+.im-stage-grid.is-spotlight {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+}
+.im-stage-grid.is-spotlight .im-tile {
+  flex: 0 0 112px;
+  width: 112px;
+  height: 79px;
+  min-height: 79px;
+  order: 1;
+}
+.im-stage-grid.is-spotlight .im-tile.im-tile-spotlight,
+.im-stage-grid.is-spotlight .im-tile.focused {
+  flex: 1 1 100%;
+  width: 100%;
+  height: auto;
+  min-height: min(58vh, 520px);
+  order: -1;
+  display: block;
+  padding: 0;
+}
+.im-stage-grid.is-spotlight .im-tile-invite {
+  display: none;
+}
+
 /* 原型「运行状态条」：图标底 + 字段名 + 实测值 */
 .im-runbar {
   display: flex;
@@ -6645,7 +6982,7 @@ onBeforeUnmount(() => {
   position: relative;
   width: 300px;
   aspect-ratio: 16 / 10;
-  background: #1e293b;
+  background: var(--media-stage-bg, #1e293b);
   border-radius: var(--radius-lg);
   overflow: hidden;
   cursor: pointer;
@@ -6758,10 +7095,6 @@ onBeforeUnmount(() => {
   background: rgba(22, 93, 255, 0.35);
   color: #bfdbfe;
 }
-.im-chip-hand {
-  background: rgba(245, 158, 11, 0.28);
-  color: #fde68a;
-}
 .im-no {
   display: inline-flex;
   align-items: center;
@@ -6777,20 +7110,27 @@ onBeforeUnmount(() => {
 }
 .im-mark {
   flex: 0 0 auto;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   display: block;
   color: var(--primary, #165dff);
 }
 .im-no .im-mark {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted, #94a3b8);
 }
 .im-no:hover {
   background: rgba(15, 23, 42, 0.06);
 }
 .im-react {
   position: relative;
+}
+.im-react-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: transparent;
 }
 .im-react-pop {
   position: absolute;
@@ -6805,18 +7145,63 @@ onBeforeUnmount(() => {
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
   z-index: 12;
 }
+.im-react-pop.is-portal {
+  position: fixed;
+  left: 50%;
+  right: auto;
+  bottom: calc(56px + var(--safe-bottom, 0px) + 14px);
+  transform: translateX(-50%);
+  z-index: 80;
+  max-width: calc(100vw - 24px);
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px;
+}
 .im-react-pop button {
   border: 0;
   background: transparent;
   color: #fff;
-  min-width: 36px;
-  height: 32px;
+  min-width: 40px;
+  min-height: 40px;
+  height: auto;
   border-radius: 8px;
   cursor: pointer;
+  font: inherit;
 }
 .im-react-pop button.on,
 .im-react-pop button:hover {
   background: rgba(255, 255, 255, 0.12);
+}
+.im-react-hand {
+  flex: 1 1 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 148px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+}
+.im-react-hand i {
+  font-size: 18px;
+  line-height: 1;
+}
+.im-react-hand.on,
+.im-react-hand:hover {
+  background: rgba(245, 158, 11, 0.38);
+  color: #fff7ed;
+}
+.im-react-emoji {
+  flex: 0 0 auto;
+  font-size: 22px;
+  line-height: 1;
 }
 .im-bursts {
   position: absolute;
@@ -6844,12 +7229,52 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.im-hand-raise {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.92);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.28);
+  pointer-events: none;
+}
+.im-hand-raise i {
+  font-size: 16px;
+  line-height: 1;
+}
+.im-tile-strip .im-hand-raise,
+.im-stage-top .im-tile:not(.im-tile-main) .im-hand-raise {
+  top: 6px;
+  left: 6px;
+  min-height: 24px;
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+.im-tile-strip .im-hand-raise i,
+.im-stage-top .im-tile:not(.im-tile-main) .im-hand-raise i {
+  font-size: 13px;
+}
+.im-tile-strip .im-hand-raise span {
+  display: none;
+}
 .im-speaking {
   position: absolute;
   inset: 0;
   border: 2px solid var(--success);
   border-radius: var(--radius-lg);
   pointer-events: none;
+  z-index: 4;
 }
 /* 宫格末尾的「空位-邀请成员」格（原型：56 圆图标 + 复制邀请链接按钮） */
 .im-tile-invite {
@@ -7932,10 +8357,37 @@ onBeforeUnmount(() => {
   gap: 8px;
   align-content: stretch;
 }
+.im-root.is-phone .im-stage-grid:not(.is-spotlight):not(.is-sharing) {
+  grid-template-columns: 1fr;
+  grid-auto-rows: minmax(min(38svh, 280px), 1fr);
+  grid-template-rows: none;
+}
+.im-root.is-phone .im-stage-grid:not(.is-spotlight):not(.is-sharing) .im-tile {
+  min-height: min(38svh, 280px);
+  border-radius: 14px;
+}
 .im-root.is-phone .im-stage-grid .im-tile {
+  border-radius: 14px;
+}
+/* 手机共享/双击放大：必须压过上面宫格单列规则，否则共享格永远挤在视口外。 */
+.im-root.is-phone .im-stage.is-sharing .im-tile,
+.im-root.is-phone .im-stage-grid.is-spotlight .im-tile {
+  flex: 0 0 96px;
+  width: 96px;
+  height: 68px;
+  min-height: 68px;
+  order: 1;
+  border-radius: 10px;
+}
+.im-root.is-phone .im-stage.is-sharing .im-tile.im-tile-share:not(.im-tile-strip),
+.im-root.is-phone .im-stage.is-sharing .im-tile.focused:not(.im-tile-strip),
+.im-root.is-phone .im-stage-grid.is-spotlight .im-tile.im-tile-spotlight,
+.im-root.is-phone .im-stage-grid.is-spotlight .im-tile.focused {
   flex: 1 1 100%;
+  width: 100%;
   height: auto;
-  min-height: min(38vh, 280px);
+  min-height: min(52svh, 420px);
+  order: 0;
   border-radius: 14px;
 }
 .im-root.is-phone .im-tile-rate,
@@ -8031,7 +8483,7 @@ onBeforeUnmount(() => {
   top: auto;
   z-index: 12;
   width: 100% !important;
-  max-height: min(62vh, 520px);
+  max-height: min(62svh, 520px);
   border-left: 0;
   border-top: 1px solid var(--border-soft);
   border-radius: 18px 18px 0 0;
@@ -8056,11 +8508,10 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 平板竖屏：宫格单列，避免两格挤成指甲盖 */
+/* 平板竖屏：沿用自适应宫格，单格至少保住可读高度 */
 @media (max-width: 820px) {
-  .im-root.is-tablet .im-stage-grid .im-tile {
-    flex: 1 1 100%;
-    height: min(42vh, 260px);
+  .im-root.is-tablet .im-stage-grid:not(.is-spotlight):not(.is-sharing) .im-tile {
+    min-height: min(28vh, 220px);
   }
   .im-root.is-tablet :deep(.mp),
   .im-root.is-tablet :deep(.cp) {

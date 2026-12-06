@@ -3,6 +3,7 @@ import axios from 'axios'
 import type { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios'
 import { ElMessage } from 'element-plus'
 import router from '@/router'
+import { rememberPendingJoin } from '@/utils/joinFlow'
 
 export interface ApiResponse<T = any> {
   code: number
@@ -118,7 +119,13 @@ service.interceptors.response.use(
         }
         localStorage.removeItem('weitong.token')
         localStorage.removeItem('weitong.autoLogin')
-        router.push('/login')
+        const here = router.currentRoute.value
+        if (here.name === 'PreMeetingByNo' || here.name === 'PreMeeting') {
+          rememberPendingJoin(here.fullPath)
+          router.push({ path: '/login', query: { meeting: here.path } })
+        } else {
+          router.push('/login')
+        }
       }
       return Promise.reject(new ApiError(res.msg || '请求失败', res.code, res.reason))
     }

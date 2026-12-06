@@ -63,6 +63,22 @@ func TestDecideTalk(t *testing.T) {
 	}
 }
 
+func TestAllowsMicRespectsLaunchKind(t *testing.T) {
+	h := &Hub{rooms: map[int64]*Room{}}
+	h.SetLaunchKind(9, "scheduled")
+	room := h.rooms[9]
+	room.talkMu.Lock()
+	room.talk = TalkFloor{Scope: "all", Duplex: "half", HolderId: "a"}
+	room.talkMu.Unlock()
+	if ok, reason := h.AllowsMic(9, "b"); !ok || reason != "" {
+		t.Fatalf("non-voice must allow mic: ok=%v reason=%s", ok, reason)
+	}
+	h.SetLaunchKind(9, "voice")
+	if ok, reason := h.AllowsMic(9, "b"); ok || reason != "busy" {
+		t.Fatalf("voice half must gate mic: ok=%v reason=%s", ok, reason)
+	}
+}
+
 func TestMicAllowed(t *testing.T) {
 	if ok, reason := micAllowed(TalkFloor{}, "a"); !ok || reason != "" {
 		t.Fatalf("open floor: ok=%v reason=%s", ok, reason)

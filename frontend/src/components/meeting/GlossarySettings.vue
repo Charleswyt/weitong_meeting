@@ -160,7 +160,8 @@ const filteredList = computed(() => {
   )
 })
 
-const PAGE_SIZE = 5
+/** 会中紧凑面板高度固定时，每页 4 行可避免出现内部滚动条（原先 5 行会溢出）。 */
+const PAGE_SIZE = 4
 const currentPage = ref(1)
 
 const totalPages = computed(() => Math.max(1, Math.ceil(filteredList.value.length / PAGE_SIZE)))
@@ -409,7 +410,8 @@ function exportJson() {
   color: var(--text-muted, var(--el-text-color-secondary));
 }
 .gs-table-body {
-  min-height: 225px;
+  /* 每页 4 行：按行高收紧，避免少一行后底部留白、又逼出滚动条 */
+  min-height: 180px;
   overflow-y: auto;
 }
 .gs-pager {
@@ -461,7 +463,8 @@ function exportJson() {
   padding: 7px 11px;
 }
 .gs-wrap.is-compact .gs-table-body {
-  max-height: 220px;
+  min-height: 180px;
+  max-height: 180px;
 }
 .gs-wrap.is-compact .gs-row {
   grid-template-columns: minmax(90px, 125px) 1fr;

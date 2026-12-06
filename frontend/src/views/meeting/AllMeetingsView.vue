@@ -10,7 +10,12 @@
           :aria-selected="activeTab === 'upcoming'"
           @click="switchTab('upcoming')"
         >
-          待开会议
+          <span class="am-tab-label"
+            ><i
+              class="ri-calendar-schedule-line"
+              aria-hidden="true"
+            />待开会议</span
+          >
         </button>
         <button
           class="am-tab"
@@ -19,7 +24,9 @@
           :aria-selected="activeTab === 'history'"
           @click="switchTab('history')"
         >
-          历史会议
+          <span class="am-tab-label"
+            ><i class="ri-history-line" aria-hidden="true" />历史会议</span
+          >
         </button>
         <button
           class="am-tab"
@@ -28,7 +35,12 @@
           :aria-selected="activeTab === 'overview'"
           @click="switchTab('overview')"
         >
-          会议概览
+          <span class="am-tab-label"
+            ><i
+              class="ri-bar-chart-box-line"
+              aria-hidden="true"
+            />会议概览</span
+          >
         </button>
       </div>
       <div v-if="activeTab !== 'overview'" class="am-search-group">
@@ -48,6 +60,121 @@
     </div>
     <div class="am-tab-divider"></div>
 
+    <div
+      v-if="activeTab === 'history'"
+      class="am-filters"
+      role="search"
+      aria-label="会议筛选"
+    >
+      <div class="am-filters-card">
+        <div class="am-filter-block am-filter-block-kind">
+          <span class="am-filter-label">会议类型</span>
+          <el-select
+            v-model="filterKind"
+            class="am-filter-select"
+            placeholder="全部"
+            aria-label="会议类型"
+            @change="onFilterChange"
+          >
+            <el-option
+              v-for="opt in kindOptions"
+              :key="opt.value || 'all'"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </div>
+
+        <div class="am-filter-block am-filter-block-time">
+          <span class="am-filter-label">会议时间</span>
+          <div class="am-time-row">
+            <el-date-picker
+              v-model="dateRange"
+              type="daterange"
+              unlink-panels
+              range-separator="至"
+              start-placeholder="开始"
+              end-placeholder="结束"
+              format="YYYY-MM-DD"
+              value-format="YYYY-MM-DD"
+              :shortcuts="dateShortcuts"
+              :clearable="true"
+              class="am-date-range"
+              popper-class="am-date-popper"
+              @change="onDateRangeChange"
+            />
+            <div
+              class="am-seg am-seg-compact"
+              role="group"
+              aria-label="快捷时间"
+            >
+              <button
+                v-for="opt in timeQuickOptions"
+                :key="opt.value"
+                type="button"
+                class="am-seg-btn"
+                :class="{ active: timePreset === opt.value }"
+                @click="pickTimePreset(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="am-filter-block am-filter-block-duration">
+          <span class="am-filter-label">会议时长</span>
+          <el-select
+            v-model="filterDuration"
+            class="am-filter-select"
+            placeholder="全部"
+            aria-label="会议时长"
+            @change="onFilterChange"
+          >
+            <el-option
+              v-for="opt in durationOptions"
+              :key="opt.value || 'all'"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </div>
+
+        <div class="am-filter-block am-filter-block-flags">
+          <span class="am-filter-label">内容标记</span>
+          <div class="am-flag-row">
+            <button
+              type="button"
+              class="am-flag"
+              :class="{ active: filterHasRecording }"
+              @click="toggleRecording"
+            >
+              <i class="ri-movie-line" aria-hidden="true" />
+              有录制
+            </button>
+            <button
+              type="button"
+              class="am-flag"
+              :class="{ active: filterHasMinutes }"
+              @click="toggleMinutes"
+            >
+              <i class="ri-file-text-line" aria-hidden="true" />
+              有纪要
+            </button>
+            <button
+              type="button"
+              class="am-filter-reset"
+              :disabled="!filtersDirty"
+              @click="resetFilters"
+            >
+              <i class="ri-refresh-line" aria-hidden="true" />
+              重置
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="am-content">
       <MyMeetingOverview v-if="activeTab === 'overview'" />
 
@@ -56,133 +183,182 @@
         <span>加载中...</span>
       </div>
 
-      <div v-else-if="groups.length" class="am-panel">
-        <div v-for="g in groups" :key="g.label" class="am-group">
-          <div class="am-group-head">
-            <span class="am-group-label">{{ g.label }}</span>
-            <span class="am-group-line"></span>
-          </div>
-          <div
-            v-for="m in g.items"
-            :key="`${m.managed ? 'db' : 'up'}-${m.id}`"
-            class="am-row"
-          >
-            <div class="am-row-time">
-              <span class="am-time-range"
-                >{{ clock(m.startedAt || m.startTime) }} —
-                {{ formatTime(meetingEndIso(m)) || "--:--" }}</span
-              >
+      <template v-else-if="filteredList.length">
+        <div class="am-panel">
+          <div v-for="g in pageGroups" :key="g.label" class="am-group">
+            <div class="am-group-head">
+              <span class="am-group-label">{{ g.label }}</span>
+              <span class="am-group-line"></span>
             </div>
-            <div class="am-row-info">
-              <div class="am-row-title-line">
-                <!-- 原型的历史行只有「查看录制」一颗动作按钮，详情入口挂在标题上 -->
-                <span
-                  class="am-row-title"
-                  title="查看会议详情"
-                  @click="goDetail(m)"
-                  >{{ m.title }}</span
-                >
-                <span class="am-status-chip" :class="chipClass(m)">
-                  <i v-if="isRunning(m)" class="am-chip-dot"></i>
-                  <i v-else class="am-chip-icon" :class="chipGlyph(m)" />
-                  {{ statusLabel(m.status) }}
-                </span>
-                <span
-                  v-if="m.status === 'ended' && endReasonLabel(m.endReason)"
-                  class="am-end-reason"
-                  :class="
-                    m.endReason === 'abnormal_exit'
-                      ? 'is-abnormal'
-                      : 'is-normal'
-                  "
-                  >{{ endReasonLabel(m.endReason) }}</span
+            <div
+              v-for="m in g.items"
+              :key="`${m.managed ? 'db' : 'up'}-${m.id}`"
+              class="am-row"
+            >
+              <div class="am-row-time">
+                <span class="am-time-range"
+                  >{{ clock(m.startedAt || m.startTime) }} —
+                  {{ formatTime(meetingEndIso(m)) || "--:--" }}</span
                 >
               </div>
-              <div class="am-row-no">
-                <span class="am-no-icon">#</span>
-                <span class="am-no-text"
-                  >会议号
-                  {{ m.meetingNo ? formatMeetingNo(m.meetingNo) : "尚未同步" }}</span
-                >
-                <span v-if="factLine(m)" class="am-row-facts">{{ factLine(m) }}</span>
+              <div class="am-row-info">
+                <div class="am-row-title-line">
+                  <span
+                    class="am-row-title"
+                    title="查看会议详情"
+                    @click="goDetail(m)"
+                    >{{ m.title }}</span
+                  >
+                  <span class="am-status-chip" :class="chipClass(m)">
+                    <i v-if="isRunning(m)" class="am-chip-dot"></i>
+                    <i v-else class="am-chip-icon" :class="chipGlyph(m)" />
+                    {{ statusLabel(m.status) }}
+                  </span>
+                  <span
+                    v-if="m.status === 'ended' && endReasonLabel(m.endReason)"
+                    class="am-end-reason"
+                    :class="
+                      m.endReason === 'abnormal_exit'
+                        ? 'is-abnormal'
+                        : 'is-normal'
+                    "
+                    >{{ endReasonLabel(m.endReason) }}</span
+                  >
+                </div>
+                <div class="am-row-no">
+                  <span class="am-no-icon">#</span>
+                  <span class="am-no-text"
+                    >会议号
+                    {{
+                      m.meetingNo ? formatMeetingNo(m.meetingNo) : "尚未同步"
+                    }}</span
+                  >
+                  <span v-if="factLine(m)" class="am-row-facts">{{
+                    factLine(m)
+                  }}</span>
+                </div>
               </div>
-            </div>
-            <div class="am-row-actions">
-              <template v-if="isRunning(m)">
-                <button
-                  v-if="m.meetingNo"
-                  class="am-btn-line"
-                  @click="handleShare(m)"
-                >
-                  <i class="am-btn-icon ri-share-forward-line" />分享
-                </button>
-                <button
-                  v-if="m.managed && m.isHost"
-                  class="am-btn-line"
-                  @click="handleStop(m)"
-                >
-                  结束会议
-                </button>
-                <button v-if="isSelfIn(m)" class="am-btn-chip am-btn-joined">
-                  <i class="am-btn-icon ri-check-line" />已入会
-                </button>
-                <button v-else class="am-btn-solid" @click="handleJoin(m)">
-                  入会
-                </button>
-              </template>
-              <template v-else-if="isScheduled(m)">
-                <button
-                  v-if="m.meetingNo"
-                  class="am-btn-line"
-                  @click="handleShare(m)"
-                >
-                  <i class="am-btn-icon ri-share-forward-line" />分享
-                </button>
-                <button
-                  v-if="m.managed && m.isHost"
-                  class="am-btn-line"
-                  @click="handleEdit(m)"
-                >
-                  修改会议
-                </button>
-                <button
-                  v-if="m.managed && m.isHost"
-                  class="am-btn-line am-btn-danger"
-                  @click="handleCancel(m)"
-                >
-                  取消会议
-                </button>
-                <button v-if="isSelfIn(m)" class="am-btn-chip am-btn-joined">
-                  <i class="am-btn-icon ri-check-line" />已入会
-                </button>
-                <button v-else class="am-btn-solid" @click="handleJoin(m)">
-                  入会
-                </button>
-              </template>
-              <template v-else>
-                <button
-                  v-if="hasRecording(m)"
-                  class="am-btn-line"
-                  @click="handleRecord(m)"
-                >
-                  <i class="am-btn-icon ri-play-line" />查看录制
-                </button>
-              </template>
+              <div class="am-row-actions">
+                <template v-if="isRunning(m)">
+                  <button
+                    v-if="m.meetingNo"
+                    class="am-btn-line"
+                    @click="handleShare(m)"
+                  >
+                    <i class="am-btn-icon ri-mail-send-line" />邀请
+                  </button>
+                  <button
+                    v-if="m.managed && m.isHost"
+                    class="am-btn-line"
+                    @click="handleStop(m)"
+                  >
+                    <i class="am-btn-icon ri-stop-circle-line" />结束会议
+                  </button>
+                  <button v-if="isSelfIn(m)" class="am-btn-chip am-btn-joined">
+                    <i class="am-btn-icon ri-check-line" />已入会
+                  </button>
+                  <button v-else class="am-btn-solid" @click="handleJoin(m)">
+                    <i class="am-btn-icon ri-login-circle-line" />入会
+                  </button>
+                </template>
+                <template v-else-if="isScheduled(m)">
+                  <button
+                    v-if="m.meetingNo"
+                    class="am-btn-line"
+                    @click="handleShare(m)"
+                  >
+                    <i class="am-btn-icon ri-mail-send-line" />邀请
+                  </button>
+                  <button
+                    v-if="m.managed && m.isHost"
+                    class="am-btn-line"
+                    @click="handleEdit(m)"
+                  >
+                    <i class="am-btn-icon ri-edit-line" />修改
+                  </button>
+                  <button
+                    v-if="m.managed && m.isHost"
+                    class="am-btn-line am-btn-danger"
+                    @click="handleCancel(m)"
+                  >
+                    <i class="am-btn-icon ri-close-circle-line" />取消
+                  </button>
+                  <button v-if="isSelfIn(m)" class="am-btn-chip am-btn-joined">
+                    <i class="am-btn-icon ri-check-line" />已入会
+                  </button>
+                  <button v-else class="am-btn-solid" @click="handleJoin(m)">
+                    <i class="am-btn-icon ri-login-circle-line" />入会
+                  </button>
+                </template>
+                <template v-else>
+                  <button
+                    v-if="hasRecording(m)"
+                    class="am-btn-line"
+                    @click="handleRecord(m)"
+                  >
+                    <i class="am-btn-icon ri-play-line" />查看录制
+                  </button>
+                </template>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+
+        <div class="am-pager">
+          <span class="am-pager-meta"
+            >共
+            {{ activeTab === "history" ? historyTotal : filteredList.length }}
+            场 · 第 {{ pageNum }} / {{ totalPages }} 页</span
+          >
+          <div class="am-pager-btns">
+            <button
+              type="button"
+              class="am-pager-btn"
+              :disabled="pageNum <= 1"
+              @click="goPage(pageNum - 1)"
+            >
+              上一页
+            </button>
+            <button
+              v-for="p in pageWindow"
+              :key="p"
+              type="button"
+              class="am-pager-btn"
+              :class="{ active: p === pageNum }"
+              @click="goPage(p)"
+            >
+              {{ p }}
+            </button>
+            <button
+              type="button"
+              class="am-pager-btn"
+              :disabled="pageNum >= totalPages"
+              @click="goPage(pageNum + 1)"
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+      </template>
 
       <div v-else class="am-empty">
         <div class="am-empty-icon ri-clipboard-line" />
         <div class="am-empty-text">
-          {{ activeTab === "upcoming" ? "暂无待开始的会议" : "暂无历史会议" }}
+          {{
+            activeTab === "history" && (filtersDirty || keyword.trim())
+              ? "没有符合筛选条件的会议"
+              : activeTab === "upcoming"
+                ? "暂无待开始的会议"
+                : "暂无历史会议"
+          }}
         </div>
         <div class="am-empty-sub">
           {{
-            activeTab === "upcoming"
-              ? "在首页点击「预约」安排新的日程"
-              : "结束会议后将自动归档到此处"
+            activeTab === "history" && (filtersDirty || keyword.trim())
+              ? "试试放宽时间、类型或取消「有录制 / 有纪要」"
+              : activeTab === "upcoming"
+                ? "在首页点击「预约」安排新的日程"
+                : "结束会议后将自动归档到此处"
           }}
         </div>
       </div>
@@ -206,7 +382,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ScheduleMeetingDialog from "@/components/dialogs/ScheduleMeetingDialog.vue";
@@ -223,11 +399,11 @@ import {
 } from "@/api/meeting";
 import { useMeetingStore } from "@/store/meeting";
 import { getDict, dictLabelSync, dictTagTypeSync, DICT } from "@/api/dict";
-import { formatTime, meetingEndIso } from "@/utils/time";
+import { businessDayKey, formatTime, meetingEndIso } from "@/utils/time";
 import { copyMeetingInvite, preJoinPath } from "@/utils/joinFlow";
 import { formatMeetingNo } from "@/utils/meetingNo";
-import { getRecordingList } from "@/api/recording";
-import { assistantRequest } from "@/api/assistant";
+const PAGE_SIZE = 10;
+const UPCOMING_FETCH_SIZE = 50;
 
 const router = useRouter();
 const meetingStore = useMeetingStore();
@@ -236,11 +412,46 @@ const keyword = ref("");
 const loading = ref(false);
 const upcomingList = ref<MeetingVo[]>([]);
 const historyList = ref<MeetingVo[]>([]);
+const historyTotal = ref(0);
 const showScheduleDialog = ref(false);
 const showDetail = ref(false);
 const replayMeeting = ref<MeetingVo | null>(null);
 const detailMeeting = ref<MeetingVo | null>(null);
 const editingMeeting = ref<MeetingVo | null>(null);
+
+const filterKind = ref("");
+const filterDuration = ref("");
+const filterHasRecording = ref(false);
+const filterHasMinutes = ref(false);
+/** 时间默认最近一个月；类型/时长/录制/纪要默认不限 */
+const timePreset = ref<"all" | "7" | "30" | "90" | "custom">("30");
+const rangeFrom = ref("");
+const rangeTo = ref("");
+const pageNum = ref(1);
+
+const kindOptions = [
+  { value: "", label: "全部" },
+  { value: "scheduled", label: "预约" },
+  { value: "interview", label: "面试" },
+  { value: "quick", label: "快速" },
+  { value: "share", label: "共享" },
+  { value: "voice", label: "语音" },
+] as const;
+
+const durationOptions = [
+  { value: "", label: "全部" },
+  { value: "lt15", label: "< 15 分" },
+  { value: "15to30", label: "15–30 分" },
+  { value: "30to60", label: "30–60 分" },
+  { value: "gt60", label: "> 60 分" },
+] as const;
+
+const timeQuickOptions = [
+  { value: "7" as const, label: "近 7 天" },
+  { value: "30" as const, label: "近一月" },
+  { value: "90" as const, label: "近三月" },
+  { value: "all" as const, label: "全部" },
+];
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -248,25 +459,129 @@ const displayList = computed(() =>
   activeTab.value === "upcoming" ? upcomingList.value : historyList.value,
 );
 
-// 原型按日期分组（今天 / 明天 / 周X），组的先后随时刻走：待开始从近到远，历史从新到旧。
-const groups = computed(() => {
-  const map = new Map<string, MeetingVo[]>();
-  for (const m of displayList.value) {
-    const label = groupLabel(m.startTime);
-    if (!map.has(label)) map.set(label, []);
-    map.get(label)!.push(m);
+function shiftDay(base: Date, deltaDays: number): Date {
+  const d = new Date(base.getTime());
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + deltaDays);
+  return d;
+}
+
+function presetRange(days: number): [Date, Date] {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  if (activeTab.value === "upcoming") {
+    return [today, shiftDay(today, days)];
   }
-  const earliest = (items: MeetingVo[]) => {
-    const ts = items
-      .map((m) => new Date(m.startTime).getTime())
-      .filter((t) => !isNaN(t));
-    return ts.length ? Math.min(...ts) : Number.MAX_SAFE_INTEGER;
-  };
-  const dir = activeTab.value === "upcoming" ? 1 : -1;
-  return [...map.entries()]
-    .map(([label, items]) => ({ label, items }))
-    .sort((a, b) => dir * (earliest(a.items) - earliest(b.items)));
+  return [shiftDay(today, -days), today];
+}
+
+function applyTimePreset(preset: typeof timePreset.value) {
+  if (preset === "all") {
+    rangeFrom.value = "";
+    rangeTo.value = "";
+    return;
+  }
+  if (preset === "custom") return;
+  const [from, to] = presetRange(Number(preset));
+  rangeFrom.value = businessDayKey(from) || "";
+  rangeTo.value = businessDayKey(to) || "";
+}
+
+function syncPresetFromRange() {
+  if (!rangeFrom.value || !rangeTo.value) {
+    timePreset.value = "all";
+    return;
+  }
+  for (const days of [7, 30, 90] as const) {
+    const [from, to] = presetRange(days);
+    if (
+      rangeFrom.value === (businessDayKey(from) || "") &&
+      rangeTo.value === (businessDayKey(to) || "")
+    ) {
+      timePreset.value = String(days) as "7" | "30" | "90";
+      return;
+    }
+  }
+  timePreset.value = "custom";
+}
+
+const dateRange = computed({
+  get(): [string, string] | null {
+    if (!rangeFrom.value || !rangeTo.value) return null;
+    return [rangeFrom.value, rangeTo.value];
+  },
+  set(v: [string, string] | null) {
+    if (!v || !v[0] || !v[1]) {
+      timePreset.value = "all";
+      rangeFrom.value = "";
+      rangeTo.value = "";
+      return;
+    }
+    rangeFrom.value = v[0];
+    rangeTo.value = v[1];
+    syncPresetFromRange();
+  },
 });
+
+const dateShortcuts = computed(() => [
+  {
+    text: activeTab.value === "upcoming" ? "未来 7 天" : "最近 7 天",
+    value: () => presetRange(7),
+  },
+  {
+    text: activeTab.value === "upcoming" ? "未来一个月" : "最近一个月",
+    value: () => presetRange(30),
+  },
+  {
+    text: activeTab.value === "upcoming" ? "未来三个月" : "最近三个月",
+    value: () => presetRange(90),
+  },
+]);
+
+const filtersDirty = computed(
+  () =>
+    !!filterKind.value ||
+    !!filterDuration.value ||
+    filterHasRecording.value ||
+    filterHasMinutes.value ||
+    timePreset.value !== "30",
+);
+
+function onFilterChange() {
+  pageNum.value = 1;
+  if (activeTab.value === "history") void loadHistory();
+}
+
+function toggleRecording() {
+  filterHasRecording.value = !filterHasRecording.value;
+  onFilterChange();
+}
+
+function toggleMinutes() {
+  filterHasMinutes.value = !filterHasMinutes.value;
+  onFilterChange();
+}
+
+function pickTimePreset(preset: "all" | "7" | "30" | "90") {
+  timePreset.value = preset;
+  applyTimePreset(preset);
+  onFilterChange();
+}
+
+function onDateRangeChange() {
+  onFilterChange();
+}
+
+function resetFilters() {
+  filterKind.value = "";
+  filterDuration.value = "";
+  filterHasRecording.value = false;
+  filterHasMinutes.value = false;
+  timePreset.value = "30";
+  applyTimePreset("30");
+  pageNum.value = 1;
+  if (activeTab.value === "history") void loadHistory();
+}
 
 function groupLabel(iso: string) {
   const d = new Date(iso);
@@ -288,24 +603,71 @@ function clock(iso: string) {
   return isNaN(new Date(iso).getTime()) ? "--:--" : formatTime(iso);
 }
 
-const readyRecordingIds = ref(new Set<string>());
-const meetingFacts = ref<
-  Record<string, { transcription: boolean; minutes: boolean; assistantRecording: boolean }>
->({});
-let enrichGen = 0;
-
-function hasCloudRecording(m: MeetingVo) {
-  const id = m.thirdPartyMeetingId;
-  return !!id && readyRecordingIds.value.has(id);
-}
-
 function hasRecording(m: MeetingVo) {
-  return (
-    hasCloudRecording(m) ||
-    m.recordingState === "ready" ||
-    !!meetingFacts.value[String(m.id)]?.assistantRecording
-  );
+  return m.recordingState === "ready";
 }
+
+function meetingHasMinutes(m: MeetingVo): boolean {
+  return !!m.hasMinutes;
+}
+
+/** 历史走服务端筛选分页；待开直接展示当前页数据 */
+const filteredList = computed(() => displayList.value);
+
+const totalPages = computed(() => {
+  if (activeTab.value === "history") {
+    return Math.max(1, Math.ceil(historyTotal.value / PAGE_SIZE));
+  }
+  return Math.max(1, Math.ceil(filteredList.value.length / PAGE_SIZE));
+});
+
+const pageItems = computed(() => {
+  if (activeTab.value === "history") return historyList.value;
+  const start = (pageNum.value - 1) * PAGE_SIZE;
+  return filteredList.value.slice(start, start + PAGE_SIZE);
+});
+
+const pageWindow = computed(() => {
+  const total = totalPages.value;
+  const cur = pageNum.value;
+  const span = 5;
+  let from = Math.max(1, cur - Math.floor(span / 2));
+  let to = Math.min(total, from + span - 1);
+  from = Math.max(1, to - span + 1);
+  const pages: number[] = [];
+  for (let p = from; p <= to; p += 1) pages.push(p);
+  return pages;
+});
+
+function goPage(p: number) {
+  if (p < 1 || p > totalPages.value) return;
+  pageNum.value = p;
+  if (activeTab.value === "history") void loadHistory();
+}
+
+// 当前页按日期分组：待开始从近到远，历史从新到旧。
+const pageGroups = computed(() => {
+  const map = new Map<string, MeetingVo[]>();
+  for (const m of pageItems.value) {
+    const label = groupLabel(m.startTime);
+    if (!map.has(label)) map.set(label, []);
+    map.get(label)!.push(m);
+  }
+  const earliest = (items: MeetingVo[]) => {
+    const ts = items
+      .map((x) => new Date(x.startTime).getTime())
+      .filter((t) => !isNaN(t));
+    return ts.length ? Math.min(...ts) : Number.MAX_SAFE_INTEGER;
+  };
+  const dir = activeTab.value === "upcoming" ? 1 : -1;
+  return [...map.entries()]
+    .map(([label, items]) => ({ label, items }))
+    .sort((a, b) => dir * (earliest(a.items) - earliest(b.items)));
+});
+
+watch(totalPages, (n) => {
+  if (pageNum.value > n) pageNum.value = n;
+});
 
 function isPast(m: MeetingVo) {
   return !isRunning(m) && !isScheduled(m);
@@ -313,13 +675,10 @@ function isPast(m: MeetingVo) {
 
 function factLine(m: MeetingVo) {
   if (!isPast(m)) return "";
-  const fact = meetingFacts.value[String(m.id)];
   const parts: string[] = [];
-  if (typeof m.participantCount === "number") parts.push(`${m.participantCount} 人参加`);
-  if (fact) {
-    parts.push(fact.transcription ? "已开转录" : "未开转录");
-    parts.push(fact.minutes ? "有纪要" : "无纪要");
-  }
+  if (typeof m.participantCount === "number")
+    parts.push(`${m.participantCount} 人参加`);
+  parts.push(meetingHasMinutes(m) ? "有纪要" : "无纪要");
   if (hasRecording(m)) parts.push("有录制");
   return parts.join(" · ");
 }
@@ -335,6 +694,10 @@ function switchTab(tab: "upcoming" | "history" | "overview") {
   activeTab.value = tab;
   if (tab === "overview") return;
   keyword.value = "";
+  pageNum.value = 1;
+  if (timePreset.value !== "all" && timePreset.value !== "custom") {
+    applyTimePreset(timePreset.value);
+  }
   void load();
 }
 
@@ -374,37 +737,53 @@ function chipGlyph(m: MeetingVo) {
   return "ri-check-line";
 }
 
-async function load() {
-  loading.value = true;
+async function loadUpcoming() {
   const kw = keyword.value.trim();
-  try {
-    const [upcoming, history] = await Promise.all([
-      getMeetingList({
-        pageNum: 1,
-        pageSize: 100,
-        status: "scheduled",
-        keyword: kw,
-      }),
-      getMeetingList({
-        pageNum: 1,
-        pageSize: 100,
-        status: "ended",
-        keyword: kw,
-      }),
-    ]);
-    upcomingList.value = upcoming.rows || [];
-    historyList.value = history.rows || [];
-    void loadRecordings();
-    void enrichHistory(history.rows || []);
-
-    const running = await getMeetingList({
+  const [upcoming, running] = await Promise.all([
+    getMeetingList({
       pageNum: 1,
-      pageSize: 100,
+      pageSize: UPCOMING_FETCH_SIZE,
+      status: "scheduled",
+      keyword: kw,
+    }),
+    getMeetingList({
+      pageNum: 1,
+      pageSize: UPCOMING_FETCH_SIZE,
       status: "running",
       keyword: kw,
-    });
-    if (running.rows?.length) {
-      upcomingList.value = [...running.rows, ...upcomingList.value];
+    }),
+  ]);
+  upcomingList.value = [...(running.rows || []), ...(upcoming.rows || [])];
+}
+
+async function loadHistory() {
+  const kw = keyword.value.trim();
+  const params: Parameters<typeof getMeetingList>[0] = {
+    pageNum: pageNum.value,
+    pageSize: PAGE_SIZE,
+    status: "ended",
+    keyword: kw || undefined,
+  };
+  if (filterKind.value) params!.kind = filterKind.value;
+  if (timePreset.value !== "all") {
+    if (rangeFrom.value) params!.startFrom = rangeFrom.value;
+    if (rangeTo.value) params!.startTo = rangeTo.value;
+  }
+  if (filterDuration.value) params!.durationBucket = filterDuration.value;
+  if (filterHasRecording.value) params!.hasRecording = true;
+  if (filterHasMinutes.value) params!.hasMinutes = true;
+  const history = await getMeetingList(params);
+  historyList.value = history.rows || [];
+  historyTotal.value = history.total ?? historyList.value.length;
+}
+
+async function load() {
+  loading.value = true;
+  try {
+    if (activeTab.value === "history") {
+      await loadHistory();
+    } else if (activeTab.value === "upcoming") {
+      await loadUpcoming();
     }
   } catch {
     /* 提示由 request 拦截器统一给出 */
@@ -489,73 +868,18 @@ function goDetail(m: MeetingVo) {
   showDetail.value = true;
 }
 
-async function loadRecordings() {
-  try {
-    const recordings = await getRecordingList({ pageNum: 1, pageSize: 100, days: 90 });
-    const ready = new Set<string>();
-    for (const row of recordings.rows || []) {
-      if (row.meetingId && row.playbackUrl) ready.add(row.meetingId);
-    }
-    readyRecordingIds.value = ready;
-  } catch {
-    readyRecordingIds.value = new Set();
-  }
-}
-
-async function enrichHistory(rows: MeetingVo[]) {
-  const gen = ++enrichGen;
-  const queue = rows.filter((m) => m.id && isPast(m));
-  const next = { ...meetingFacts.value };
-  const worker = async () => {
-    while (gen === enrichGen && queue.length) {
-      const m = queue.shift();
-      if (!m) return;
-      try {
-        const res = await assistantRequest(
-          `meetings/${m.id}/state`,
-          {},
-          m.meetingNo || undefined,
-        );
-        const data = (await res.json()) as {
-          captions?: unknown[];
-          minutes?: { body?: string } | null;
-          minutesStatus?: string;
-          transcription?: { active?: boolean };
-          files?: Array<{ status?: string }>;
-          managedCaptures?: Array<{ readyFiles?: number }>;
-        };
-        if (gen !== enrichGen) return;
-        const files = data.files || [];
-        const captures = data.managedCaptures || [];
-        next[String(m.id)] = {
-          transcription:
-            (data.captions?.length ?? 0) > 0 ||
-            !!data.transcription?.active ||
-            data.minutesStatus === "ready" ||
-            !!data.minutes?.body,
-          minutes: data.minutesStatus === "ready" || !!data.minutes?.body,
-          assistantRecording:
-            files.some((f) => f.status === "ready") ||
-            captures.some((c) => (c.readyFiles ?? 0) > 0),
-        };
-        meetingFacts.value = { ...next };
-      } catch {
-        /* 没权限或助手未就绪时不编造转录、纪要状态 */
-      }
-    }
-  };
-  await Promise.all([worker(), worker(), worker(), worker()]);
-}
-
 function handleRecord(m: MeetingVo) {
-  if (hasCloudRecording(m) && m.thirdPartyMeetingId) {
-    router.push(`/recordings/play/${encodeURIComponent(m.thirdPartyMeetingId)}`);
+  if (m.recordingState === "ready" && m.thirdPartyMeetingId) {
+    router.push(
+      `/recordings/play/${encodeURIComponent(m.thirdPartyMeetingId)}`,
+    );
     return;
   }
   replayMeeting.value = m;
 }
 
 onMounted(() => {
+  applyTimePreset(timePreset.value);
   void getDict(DICT.meetingStatus);
   void load();
 });
@@ -563,12 +887,14 @@ onMounted(() => {
 
 <style scoped>
 .am-page {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
 .am-topbar {
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -596,6 +922,17 @@ onMounted(() => {
   border: none;
   padding: 0 0 10px;
   cursor: pointer;
+}
+
+.am-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.am-tab-label i {
+  font-size: 16px;
+  line-height: 1;
 }
 
 .am-tab::after {
@@ -666,20 +1003,393 @@ onMounted(() => {
 }
 
 .am-tab-divider {
+  flex: 0 0 auto;
   height: 1px;
   background: var(--border-color);
   margin: 4px 0 0;
 }
 
-.am-content {
+.am-filters {
+  flex: 0 0 auto;
+  padding: 12px 20px 0;
+  /* 按内容区宽度断排，勿用视口 media：1080p + 侧栏时卡只有 ~840px */
+  container-type: inline-size;
+  container-name: am-filters;
+}
+
+.am-filters-card {
+  display: grid;
+  /* 类型(下拉) | 时间 | 时长(下拉)；标记第二行 */
+  grid-template-columns: 132px max-content 132px;
+  justify-content: start;
+  gap: 12px 16px;
+  align-items: end;
+  padding: 14px 16px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-card) 92%, #fff) 0%,
+    var(--bg-card) 100%
+  );
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  box-shadow: 0 1px 0 color-mix(in srgb, #fff 55%, transparent) inset;
+}
+
+.am-filter-block-flags {
+  grid-column: 1 / -1;
+}
+
+.am-filter-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.am-filter-label {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+  line-height: 1.2;
+}
+
+.am-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-soft);
+  border-radius: 11px;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.am-filter-select {
+  width: 132px;
+}
+
+.am-filter-select :deep(.el-select__wrapper) {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--border-color) inset;
+  background: var(--bg-card);
+}
+
+.am-filter-select :deep(.el-select__wrapper:hover) {
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--primary) 45%, var(--border-color)) inset;
+}
+
+.am-filter-select :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 1px var(--primary) inset !important;
+}
+
+.am-filter-select :deep(.el-select__selected-item),
+.am-filter-select :deep(.el-select__placeholder) {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.am-seg-compact {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  height: 36px;
+}
+
+.am-seg-compact .am-seg-btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.am-seg-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.am-seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.am-seg-btn.active {
+  background: var(--bg-card);
+  color: var(--primary-text);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    0 0 0 1px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+.am-time-row {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: none;
+}
+
+.am-date-range {
+  flex: 0 0 220px;
+  width: 220px;
+}
+
+.am-date-range :deep(.el-input__wrapper),
+.am-date-range :deep(.el-range-editor.el-input__wrapper) {
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--border-color) inset;
+  background: var(--bg-card);
+}
+
+.am-date-range :deep(.el-input__wrapper:hover),
+.am-date-range :deep(.el-range-editor.el-input__wrapper:hover) {
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--primary) 45%, var(--border-color)) inset;
+}
+
+.am-date-range :deep(.el-input__wrapper.is-focus),
+.am-date-range :deep(.el-range-editor.is-active) {
+  box-shadow: 0 0 0 1px var(--primary) inset !important;
+}
+
+.am-date-range :deep(.el-range-input) {
+  flex: 1 1 0;
+  width: 78px;
+  font-size: 12.5px;
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.am-date-range :deep(.el-range-separator) {
+  flex: 0 0 auto;
+  width: 14px;
   padding: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.am-date-range :deep(.el-range__icon),
+.am-date-range :deep(.el-range__close-icon) {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.am-flag-row {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.am-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.am-flag i {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.am-flag:hover {
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border-color));
+  color: var(--text-primary);
+}
+
+.am-flag.active {
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+.am-filter-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  margin-left: auto;
+  padding: 0 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.am-filter-reset i {
+  font-size: 14px;
+}
+
+.am-filter-reset:hover:not(:disabled) {
+  color: var(--primary-text);
+  background: var(--primary-soft);
+}
+
+.am-filter-reset:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 宽屏：标记并入第一行 */
+@container am-filters (min-width: 1100px) {
+  .am-filters-card {
+    grid-template-columns: 132px max-content 132px minmax(220px, auto);
+    align-items: end;
+  }
+
+  .am-filter-block-flags {
+    grid-column: auto;
+  }
+}
+
+/* 窄屏：全部纵排 */
+@container am-filters (max-width: 640px) {
+  .am-filters-card {
+    grid-template-columns: 1fr;
+    justify-content: stretch;
+  }
+
+  .am-filter-block-flags {
+    grid-column: auto;
+  }
+
+  .am-filter-select {
+    width: 100%;
+  }
+
+  .am-filter-reset {
+    margin-left: 0;
+  }
+
+  .am-time-row {
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .am-date-range {
+    flex: 0 1 220px;
+    width: 220px;
+    max-width: 100%;
+  }
+}
+
+.am-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 16px 20px 16px;
 }
 
 .am-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
   background: var(--bg-card);
   border: 1px solid var(--border-soft);
   border-radius: 18px;
   padding: 16px 18px;
+}
+
+.am-pager {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 4px 2px 0;
+}
+
+.am-pager-meta {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.am-pager-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.am-pager-btn {
+  min-width: 36px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.am-pager-btn:hover:not(:disabled):not(.active) {
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
+.am-pager-btn.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.am-pager-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .am-group + .am-group {
@@ -932,6 +1642,7 @@ onMounted(() => {
 }
 
 .am-loading {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -956,6 +1667,11 @@ onMounted(() => {
 }
 
 .am-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   padding: 72px 0;
   text-align: center;
 }

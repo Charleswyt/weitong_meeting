@@ -329,8 +329,8 @@ const tab = ref<"video" | "audio" | "network" | "about">("video");
 const year = new Date().getFullYear();
 
 const tabs = [
-  { id: "video" as const, label: "视频", icon: "ri-vidicon-line" },
-  { id: "audio" as const, label: "音频", icon: "ri-volume-up-line" },
+  { id: "video" as const, label: "视频调试", icon: "ri-vidicon-line" },
+  { id: "audio" as const, label: "音频调试", icon: "ri-volume-up-line" },
   { id: "network" as const, label: "网络检测", icon: "ri-global-line" },
   { id: "about" as const, label: "关于我们", icon: "ri-information-line" },
 ];

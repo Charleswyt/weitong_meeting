@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc && vite build",
+    "icons:subset": "node scripts/subset-remixicon.mjs",
     "preview": "vite preview",
     "check:copy": "node scripts/check-user-copy.mjs",
     "check:tokens": "node scripts/check-css-tokens.mjs",

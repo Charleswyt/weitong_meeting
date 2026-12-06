@@ -240,9 +240,9 @@
                 <div class="ov-ms-title" :title="extremes.earliest.title">
                   {{ extremes.earliest.title || '未命名会议' }}
                 </div>
-                <div v-if="extremes.earliest.hostName" class="ov-ms-host">
+                <div v-if="hostLabel(extremes.earliest.hostName)" class="ov-ms-host">
                   <i class="ri-user-3-line" />
-                  <span>主持人：{{ extremes.earliest.hostName }}</span>
+                  <span>主持人：{{ hostLabel(extremes.earliest.hostName) }}</span>
                 </div>
                 <div class="ov-ms-time">
                   <i class="ri-time-line" />
@@ -264,9 +264,9 @@
                 <div class="ov-ms-title" :title="extremes.longest.title">
                   {{ extremes.longest.title || '未命名会议' }}
                 </div>
-                <div v-if="extremes.longest.hostName" class="ov-ms-host">
+                <div v-if="hostLabel(extremes.longest.hostName)" class="ov-ms-host">
                   <i class="ri-user-3-line" />
-                  <span>主持人：{{ extremes.longest.hostName }}</span>
+                  <span>主持人：{{ hostLabel(extremes.longest.hostName) }}</span>
                 </div>
                 <div class="ov-ms-time">
                   <i class="ri-time-line" />
@@ -288,9 +288,9 @@
                 <div class="ov-ms-title" :title="extremes.latest.title">
                   {{ extremes.latest.title || '未命名会议' }}
                 </div>
-                <div v-if="extremes.latest.hostName" class="ov-ms-host">
+                <div v-if="hostLabel(extremes.latest.hostName)" class="ov-ms-host">
                   <i class="ri-user-3-line" />
-                  <span>主持人：{{ extremes.latest.hostName }}</span>
+                  <span>主持人：{{ hostLabel(extremes.latest.hostName) }}</span>
                 </div>
                 <div class="ov-ms-time">
                   <i class="ri-time-line" />
@@ -316,7 +316,6 @@ import {
   type MeetingOverviewStats,
   type StatsDimension,
 } from '@/api/meeting'
-import { fetchOverviewFallbackFromList } from '@/utils/meetingOverviewFallback'
 
 const router = useRouter()
 
@@ -416,6 +415,14 @@ function intVal(n: number | undefined | null): number {
   return Math.round(n)
 }
 
+/** 后端未解析成功时可能仍返回 urn:weitong:{id}，前端不再原样展示。 */
+function hostLabel(name?: string | null): string {
+  const s = String(name || '').trim()
+  if (!s) return ''
+  if (/^urn:weitong:\d+$/i.test(s)) return ''
+  return s
+}
+
 function formatHM(seconds: number | undefined | null): string {
   const totalSec = intVal(seconds)
   const totalMin = Math.round(totalSec / 60)
@@ -465,20 +472,13 @@ async function loadOverview() {
   const seq = ++reqSeq
   loading.value = true
   try {
-    try {
-      const res = await getMeetingOverview({ dimension: dimension.value })
-      if (seq !== reqSeq) return
-      if (res.data && res.data.volume) {
-        stats.value = res.data
-        return
-      }
-    } catch {
-      /* 远端云服务尚未部署 /meetings/overview 时自动回退到已有列表接口 */
-    }
-    const fallback = await fetchOverviewFallbackFromList(dimension.value)
+    const res = await getMeetingOverview({ dimension: dimension.value })
     if (seq !== reqSeq) return
-    stats.value = fallback
+    if (res.data && res.data.volume) {
+      stats.value = res.data
+    }
   } catch {
+    /* overview 不可用时不再拉 500 条列表兜底，避免低端机与弱网雪崩 */
     if (seq !== reqSeq) return
   } finally {
     if (seq === reqSeq) loading.value = false

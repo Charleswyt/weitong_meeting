@@ -12,6 +12,8 @@ export type OutputRoute = 'loudspeaker' | 'earpiece' | 'headset'
 type AudioSessionNav = Navigator & { audioSession?: { type: string } }
 
 let route: OutputRoute = 'loudspeaker'
+/** 会中是否正在采麦。Android Chrome 在 playback 会话下会把上行麦变成全 0。 */
+let micCaptureActive = false
 const blocked = new Set<HTMLMediaElement>()
 const listeners = new Set<(blocked: boolean) => void>()
 
@@ -38,9 +40,18 @@ export function onPlaybackBlocked(fn: (blocked: boolean) => void): () => void {
 function applySession(next: OutputRoute) {
   const session = (navigator as AudioSessionNav).audioSession
   if (!session) return
-  // playback = 媒体外放；play-and-record = 通话听筒。
-  // auto = 交给系统：蓝牙或有线耳机插上后走耳机，而不是被外放盖掉。
-  session.type = next === 'earpiece' ? 'play-and-record' : next === 'headset' ? 'auto' : 'playback'
+  // auto = 交给系统：蓝牙或有线耳机插上后走耳机。
+  // play-and-record = 通话模式，保留上行麦。
+  // playback 在开麦时会把 Android/Chrome 上行掐成静音（手机说话、电脑无声）。
+  if (next === 'headset') {
+    session.type = 'auto'
+    return
+  }
+  if (next === 'earpiece' || micCaptureActive) {
+    session.type = 'play-and-record'
+    return
+  }
+  session.type = 'playback'
 }
 
 export function setOutputRoute(next: OutputRoute) {
@@ -48,7 +59,13 @@ export function setOutputRoute(next: OutputRoute) {
   if (isHandheld()) applySession(next)
 }
 
-/** 开麦会把系统音频模式打回听筒，手持设备上每次采集后都要把外放再设回去。 */
+/** 开麦期间标记会话，避免 keepLoudspeaker 把 Android 麦切成 playback 静音上行。 */
+export function setMicCaptureActive(on: boolean) {
+  micCaptureActive = on
+  if (isHandheld()) applySession(route)
+}
+
+/** 开麦会把系统音频模式打回听筒，手持设备上每次采集后都要把外放偏好再设回去。 */
 export function keepLoudspeakerOnHandheld() {
   if (!isHandheld() || route !== 'loudspeaker') return
   applySession('loudspeaker')

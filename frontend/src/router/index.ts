@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
+import { rememberPendingJoin, resolvePostLoginPath } from '@/utils/joinFlow'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -95,12 +96,18 @@ router.beforeEach((to, _from, next) => {
   }
   const token = localStorage.getItem('weitong.token')
   if (to.meta.requiresAuth && !token) {
-    next(to.name === 'PreMeetingByNo' || to.name === 'PreMeeting'
-      ? { path: '/login', query: { meeting: to.path } } : '/login')
+    if (to.name === 'PreMeetingByNo' || to.name === 'PreMeeting') {
+      // fullPath 进 session（可带 mic/camera）；query 只放 path，避免第二个 ? 拆坏参数。
+      rememberPendingJoin(to.fullPath)
+      next({ path: '/login', query: { meeting: to.path } })
+      return
+    }
+    next('/login')
     return
   }
   if (to.path === '/login' && token) {
-    next('/')
+    const dest = resolvePostLoginPath(to.query.meeting)
+    next(dest === '/' ? '/' : dest)
     return
   }
   // 会中页只认"当前确实在这场会里"。会议一结束会话态就没了，此时刷新或直接进

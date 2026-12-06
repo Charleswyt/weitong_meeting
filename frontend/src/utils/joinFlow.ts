@@ -242,6 +242,85 @@ export function formatJoinInputMeetingNo(meetingNo: string): string {
   return digits.replace(/(\d{3})(?=\d)/g, '$1 ')
 }
 
+/** 未登录时暂存的入会路径，登录后带回预检页，避免再重新复制邀请。 */
+const PENDING_JOIN_KEY = 'weitong.pendingJoin'
+
+/**
+ * 把任意入会意图收成预检路径：支持 `/meeting/pre/...`、邀请全文、纯会议号、绝对 URL。
+ * 非法输入返回空串。
+ */
+export function normalizePendingJoin(raw: string): string {
+  const text = String(raw ?? '').trim()
+  if (!text) return ''
+
+  let candidate = text
+  if (/^https?:\/\//i.test(text)) {
+    try {
+      const u = new URL(text)
+      candidate = `${u.pathname}${u.search}`
+      const base = String(import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+      if (base && candidate.startsWith(base + '/')) {
+        candidate = candidate.slice(base.length) || '/'
+      }
+    } catch {
+      /* 继续走会议号解析 */
+    }
+  }
+
+  const pathMatch = candidate.match(
+    /^(\/meeting\/pre\/(?:no\/)?[0-9]{1,20})(\?[^#]*)?$/,
+  )
+  if (pathMatch) return pathMatch[1] + (pathMatch[2] || '')
+
+  const no = parseMeetingNoFromText(candidate)
+  if (no) return preJoinPathByNumber(no)
+  return ''
+}
+
+export function rememberPendingJoin(raw: string): void {
+  const path = normalizePendingJoin(raw)
+  if (!path) return
+  try {
+    sessionStorage.setItem(PENDING_JOIN_KEY, path)
+  } catch {
+    /* private mode */
+  }
+}
+
+export function peekPendingJoin(): string {
+  try {
+    return normalizePendingJoin(sessionStorage.getItem(PENDING_JOIN_KEY) || '')
+  } catch {
+    return ''
+  }
+}
+
+export function clearPendingJoin(): void {
+  try {
+    sessionStorage.removeItem(PENDING_JOIN_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 登录成功后的去向：session 暂存（可带 mic/camera query）优先，其次 URL query，否则首页。 */
+export function resolvePostLoginPath(queryMeeting?: unknown): string {
+  const fromStore = peekPendingJoin()
+  const fromQuery =
+    typeof queryMeeting === 'string' ? normalizePendingJoin(queryMeeting) : ''
+  const path = fromStore || fromQuery
+  if (path) {
+    clearPendingJoin()
+    return path
+  }
+  return '/'
+}
+
+export function pendingJoinMeetingNo(path = peekPendingJoin()): string {
+  const m = path.match(/\/meeting\/pre\/(?:no\/)?([0-9]{1,20})/)
+  return m?.[1] || ''
+}
+
 /** 一键复制会议邀请全文（含标题、预约时间、入会链接），不依赖先进入会议。 */
 export async function copyMeetingInvite(f: InviteFields): Promise<boolean> {
   await ensureShareOrigin()

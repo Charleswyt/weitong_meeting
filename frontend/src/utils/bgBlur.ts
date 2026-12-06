@@ -23,8 +23,10 @@ export interface BgBlurOptions {
 }
 
 const MODEL_ASSET_PATH = sitePath('/mediapipe/selfie_segmenter.tflite')
-// 掩膜边缘羽化半径：分割边界是逐像素硬阈值，不羽化会出现锯齿与"剪纸"边。
-const MASK_FEATHER_PX = 1.5
+// 掩膜边缘羽化半径：再加大一档，发丝/肩线与虚化背景过渡更柔，减轻剪纸轮廓。
+const MASK_FEATHER_PX = 10
+/** 掩膜软化：提高 gamma 压低中高置信度陡度，半透明过渡更宽。 */
+const MASK_SOFT_GAMMA = 1.55
 
 // 分割只在小图上跑：全分辨率逐帧推理会把输出轨拖到 0.1fps（实测 2026-11-03，
 // 三方官方页的虚化反而不冻 —— 它的推理就是 256x256）。掩膜是低频信号，放大后够用。
@@ -121,17 +123,28 @@ export async function createBgBlurTrack(
       maskWords = new Uint32Array(maskImage.data.buffer)
     }
     // 掩膜实测：高值(255)=人像、低值=背景；写进 alpha 通道即可直接当 destination-in 用。
+    // 先做 gamma 软化，削弱硬阈值，再放大+羽化，发丝与环境过渡更顺。
     const bytes = mask.getAsUint8Array()
     const words = maskWords!
-    for (let i = 0; i < words.length; i++) words[i] = (bytes[i] << 24) >>> 0
+    for (let i = 0; i < words.length; i++) {
+      const n = bytes[i] / 255
+      const soft = Math.pow(n, MASK_SOFT_GAMMA)
+      words[i] = (Math.min(255, Math.round(soft * 255)) << 24) >>> 0
+    }
     // putImageData 是直接替换像素，不留上一帧残底。
     maskCtx.putImageData(maskImage, 0, 0)
 
     // 小图先等比摆回它在源画面里占的那块并放大到全分辨率 —— 掩膜是低频信号，放大够用，
-    // 而按 rect 换算才不会把人形拉扁。羽化在放大的同一次绘制里做。
+    // 而按 rect 换算才不会把人形拉扁。羽化在放大的同一次绘制里做；再轻糊一次压掉锯齿。
+    const feather = Math.max(MASK_FEATHER_PX, Math.round(Math.min(width, height) / 72))
     featherCtx.clearRect(0, 0, width, height)
-    featherCtx.filter = `blur(${MASK_FEATHER_PX}px)`
+    featherCtx.filter = `blur(${feather}px)`
     featherCtx.drawImage(maskCanvas, rect.x, rect.y, rect.width, rect.height, 0, 0, width, height)
+    // 二次、三次轻糊：把发丝锯齿融进背景，避免一层高斯后仍显硬边。
+    featherCtx.filter = `blur(${Math.max(3, Math.round(feather * 0.55))}px)`
+    featherCtx.drawImage(featherCanvas, 0, 0)
+    featherCtx.filter = `blur(${Math.max(2, Math.round(feather * 0.28))}px)`
+    featherCtx.drawImage(featherCanvas, 0, 0)
     featherCtx.filter = 'none'
   }
 

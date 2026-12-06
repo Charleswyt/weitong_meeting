@@ -128,11 +128,8 @@ func (c *Controller) scheduleToVo(ctx context.Context, it service.ScheduleItem, 
 	} else if att != nil {
 		vo.ParticipantCount = att[vo.ThirdPartyMeetingId]
 	}
-	vo.RecordingState = "none"
-	if it.CloudRecord() {
-		vo.RecordingState = "planned"
-	}
-	vo.HasMinutes = false
+	vo.RecordingState = it.RecordingStateOf()
+	vo.HasMinutes = it.HasMinutes()
 	return vo
 }
 

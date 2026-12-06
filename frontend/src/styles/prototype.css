@@ -496,6 +496,7 @@
   --border-soft: #233252;
   --success: #22C55E;
   --warning: #D97706;
+  --warning-bg: #3A2E1A;
   --danger: #EF4444;
   /* 深色下的文字档：实测在最深到最亮的五块面板上取最低值，全部 ≥4.5:1
      （本体色在同一批面上是 2.33 / 3.81 / 3.22）。 */
@@ -506,8 +507,12 @@
   --purple: #9C27B0;
   --orange: #FF6D00;
   --green: #22C55E;
+  --media-stage-bg: #0f172a;
   --shadow: 0 4px 24px rgba(0,0,0,0.3);
   --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.light-theme {
+  --media-stage-bg: #1e293b;
 }
 .light-theme .nav-logo { color: #0F172A; }
 .light-theme .nav-search input { color: #0F172A; }
@@ -787,11 +792,14 @@ input, select, textarea, button { font-family: inherit; }
   position: relative;
   z-index: 1;
   width: min(420px, calc(100% - 48px));
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* 底垫随视口收缩：全屏不再堆 72px 空白，矮屏（书签栏）更紧凑 */
-  padding: 0 0 clamp(16px, 4vh, 40px);
+  justify-content: center;
+  /* 底垫随视口收缩；页脚已入文档流，这里不再预留大空白 */
+  padding: 0 0 clamp(8px, 1.5vh, 16px);
   animation: loginFadeUp 0.55s ease both;
 }
 .login-brand {
@@ -900,22 +908,32 @@ input, select, textarea, button { font-family: inherit; }
   font-size: 14px;
 }
 
-/* 矮视口（1920×1080 + 书签栏等）：再压一档，避免顶栏图标与品牌区打架 */
+/* 矮视口（1920×1080 + 书签栏等）：再压一档，保证一屏信息完整且无滑动条 */
 @media (max-height: 820px) {
-  .brand-slogan { font-size: 13px; }
-  .login-form .subtitle { margin-bottom: 14px; }
-  .form-row--spacer { min-height: 12px; }
+  .login-page .brand-slogan { font-size: 13px; }
+  .login-form .subtitle { margin-bottom: 12px; }
+  .login-form { padding: 18px 24px 16px; }
+  .login-form .form-group { margin-bottom: 14px; }
+  .login-form .form-row { margin-bottom: 16px; }
+  .login-fields { min-height: 180px; }
+  .login-form .form-row--spacer { min-height: 12px; }
 }
 @media (max-height: 700px) {
-  .brand-slogan { display: none; }
+  .login-page .brand-slogan { display: none; }
   .login-form .form-row--spacer { display: none; }
+  .login-page .brand-logo {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 8px;
+  }
+  .login-fields { min-height: 0; }
 }
 /* 登录两模式：两行输入 + 一行辅助（记住/忘记），三种方式字段区同高，避免首屏/切换跳变 */
 .login-fields {
   display: flex;
   flex-direction: column;
-  /* 2×(label+input+间距) + 记住账号行；与 --control-h:46 对齐 */
-  min-height: 220px;
+  /* 略压高度，保证 PC 常见视口（含书签栏）一屏装下品牌+表单+页脚 */
+  min-height: 200px;
 }
 .login-fields.login-fields--reset {
   min-height: 0;
@@ -953,6 +971,27 @@ input, select, textarea, button { font-family: inherit; }
   min-width: 0;
   height: 100%;
 }
+.btn-copy-code {
+  flex: 0 0 auto;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  white-space: nowrap;
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--orange, #b45309);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: var(--radius);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition);
+}
+.btn-copy-code:hover {
+  background: rgba(245, 158, 11, 0.28);
+  border-color: #f59e0b;
+}
 .btn-send-code {
   flex: 0 0 auto;
   height: 100%;
@@ -972,6 +1011,45 @@ input, select, textarea, button { font-family: inherit; }
 .btn-send-code:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+.login-debug-code {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--warning-bg, #fff7e8);
+  color: var(--orange, #b45309);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.login-debug-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text-primary, #0f172a);
+}
+.login-debug-code-copy {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--orange, #b45309);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.login-debug-code-copy:hover {
+  border-color: #f59e0b;
+  background: #fff;
 }
 .form-group {
   margin-bottom: 20px;
@@ -1039,14 +1117,13 @@ input, select, textarea, button { font-family: inherit; }
   transition: var(--transition);
 }
 .btn-login:hover { background: var(--primary-dark); transform: translateY(-1px); box-shadow: 0 4px 16px rgba(22,93,255,0.4); }
-/* 页脚叠在全页渐变上，用浅色保证对比度 */
+/* 页脚入文档流：占底栏高度，避免 absolute 叠层导致内容溢出出现滑动条 */
 .login-footer {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 20px;
+  position: relative;
   z-index: 1;
-  padding: 0 24px;
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 4px 24px 0;
   text-align: center;
   animation: loginFadeUp 0.7s ease 0.35s both;
 }
@@ -1070,6 +1147,11 @@ input, select, textarea, button { font-family: inherit; }
 }
 .login-footer-links a:hover {
   text-decoration: underline;
+}
+@media (max-width: 767px), (max-height: 720px) {
+  .login-footer {
+    display: none;
+  }
 }
 
 /* ============================================================

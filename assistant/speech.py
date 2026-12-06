@@ -27,13 +27,41 @@ DEFAULT_TERMS = {
     "船舶 CCPD": ["船舶CCPD", "船舶 C C P D", "船舶西西皮迪"],
 }
 
-# 静音或底噪时，识别器会反复吐出这类口头禅。整句只由它们组成就丢掉。
-_BACKCHANNEL = re.compile(r"^(?:是的|是啊|好的|对的|嗯+|啊+|呃+|哦+|噢+|对|好)+$")
+# 静音或底噪时，识别器会反复吐出这类口头禅 / 英语应答。整句剥净后只剩它们就丢掉。
+# 不用单字「好/对」做前缀剥离，避免误伤「好看」等正常短句。
+_FILLER_CHUNK = re.compile(
+    r"^(?:是的|是啊|好的|对的|嗯+|啊+|呃+|哦+|噢+|哎+|诶+|对{2,}|好{2,}|"
+    r"yeah+|yes|yep|yup|ok|okay|uh+|um+|hmm+|huh+|ah+|oh+|mm+|mhm|right)+",
+    re.IGNORECASE,
+)
+_ONLY_FILLER = re.compile(
+    r"^(?:是的|是啊|好的|对的|嗯+|啊+|呃+|哦+|噢+|哎+|诶+|对+|好+|"
+    r"yeah+|yes|yep|yup|ok|okay|uh+|um+|hmm+|huh+|ah+|oh+|mm+|mhm|right)+$",
+    re.IGNORECASE,
+)
 
 
 def is_backchannel(text):
     bare = re.sub(r"[\s，。！？、,.!?~～…·；;：:\"'“”‘’（）()【】\[\]\-—]+", "", text or "")
-    return not bare or bool(_BACKCHANNEL.fullmatch(bare))
+    if not bare:
+        return True
+    if _ONLY_FILLER.fullmatch(bare):
+        return True
+    guard = 0
+    while bare and guard < 12:
+        nxt = _FILLER_CHUNK.sub("", bare, count=1)
+        if nxt == bare:
+            break
+        bare = nxt
+        guard += 1
+    if not bare:
+        return True
+    # 剥掉口头禅后仍过短，或只剩 yeah/ok 一类英文碎片，不当成有效发言。
+    if len(bare) <= 1:
+        return True
+    if re.fullmatch(r"[a-zA-Z]{1,4}", bare):
+        return True
+    return False
 
 
 def words(body):

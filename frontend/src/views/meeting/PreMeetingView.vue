@@ -243,16 +243,22 @@ async function handleJoin(password?: string) {
     router.replace(`/meeting/${joined.meetingId}?name=${encodeURIComponent(joinName.value)}`)
   } catch (e: any) {
     const msg = String(e?.message || '')
-    if (msg.includes('密码')) {
+    if (msg.includes('密码') || msg.includes('口令')) {
       needPassword.value = true
-      pwdError.value = msg
+      pwdError.value = msg.includes('密码') || msg.includes('口令')
+        ? msg
+        : '入会密码不正确，请重试'
+      return
+    }
+    if (msg.includes('不存在') || msg.includes('不可加入') || msg.includes('已结束')) {
+      if (!disposed) fail(msg, false)
       return
     }
     if (msg.includes('未同意') || msg.includes('拒绝')) {
       if (!disposed) fail(msg || '主持人未同意你进入这场会议', false)
       return
     }
-    if (!disposed) fail('没能进入会议，请返回后重试', false)
+    if (!disposed) fail(msg || '没能进入会议，请返回后重试', false)
   } finally {
     waitingForHost.value = false
   }

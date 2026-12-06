@@ -120,6 +120,15 @@ func ensureInterviewAccountTable(ctx context.Context) {
 	if _, err := db.Exec(ctx, `CREATE INDEX IF NOT EXISTS idx_interview_account_appt ON interview_account(APPOINTMENT_ID)`); err != nil {
 		g.Log().Warningf(ctx, "创建 idx_interview_account_appt 索引失败: %v", err)
 	}
+	// 历史面试工坊曾写成 scheduled；有面试账号的预约单统一标回 interview。
+	if _, err := db.Exec(ctx, `
+UPDATE meeting_appointment
+SET LAUNCH_KIND = 'interview'
+WHERE ID IN (SELECT DISTINCT APPOINTMENT_ID FROM interview_account)
+  AND (LAUNCH_KIND IS NULL OR TRIM(LAUNCH_KIND) = '' OR LAUNCH_KIND = 'scheduled')
+  AND DELETED_AT IS NULL`); err != nil {
+		g.Log().Warningf(ctx, "回填面试工坊 LAUNCH_KIND 失败: %v", err)
+	}
 	hasPassword := false
 	if rows, err := db.GetAll(ctx, `PRAGMA table_info(interview_account)`); err == nil {
 		for _, r := range rows {

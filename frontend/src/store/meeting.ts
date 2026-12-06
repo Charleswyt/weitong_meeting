@@ -44,9 +44,15 @@ export const useMeetingStore = defineStore('meeting', () => {
 
   // Browser media rates for the meeting sidebar.
   const mediaStats = ref<{ upKbps: number; downKbps: number } | null>(null)
+  /** 最近一位发言人显示名；离开会中页后横幅仍可展示。 */
+  const activeSpeakerName = ref('')
 
   function setMediaStats(v: typeof mediaStats.value) {
     mediaStats.value = v
+  }
+
+  function setActiveSpeakerName(name: string) {
+    activeSpeakerName.value = String(name || '').trim()
   }
 
   function persist() {
@@ -156,6 +162,7 @@ export const useMeetingStore = defineStore('meeting', () => {
     sessionStorage.removeItem('meetingJoinedAtMs')
     // 离会即清空实测速率，侧栏卡片回到「—」，不留着上一场的数字冒充本场。
     mediaStats.value = null
+    activeSpeakerName.value = ''
     // 离会时重置 UI 偏好，下次入会用默认值
     uiLayout.value = 'right'
     uiDock.value = 'none'
@@ -215,6 +222,8 @@ export const useMeetingStore = defineStore('meeting', () => {
     self,
     mediaStats,
     setMediaStats,
+    activeSpeakerName,
+    setActiveSpeakerName,
     uiLayout,
     uiDock,
     join,

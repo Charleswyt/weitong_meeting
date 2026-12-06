@@ -8650,6 +8650,76 @@
               }
             ]
           }
+        },
+        {
+          "name": "按日期、类型、时长、录制或纪要筛选会议",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{webToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/meetings/list?pageNum=1&pageSize=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "meetings",
+                "list"
+              ],
+              "query": [
+                {
+                  "key": "pageNum",
+                  "value": "1"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "20"
+                },
+                {
+                  "key": "kind",
+                  "value": "scheduled",
+                  "disabled": true,
+                  "description": "会议类型，包括 quick、scheduled、interview、share、voice"
+                },
+                {
+                  "key": "startFrom",
+                  "value": "2026-12-01",
+                  "disabled": true,
+                  "description": "起始业务日，含当日，YYYY-MM-DD"
+                },
+                {
+                  "key": "startTo",
+                  "value": "2026-12-31",
+                  "disabled": true,
+                  "description": "截止业务日，含当日，YYYY-MM-DD"
+                },
+                {
+                  "key": "durationBucket",
+                  "value": "15to30",
+                  "disabled": true,
+                  "description": "时长分组 lt15、15to30、30to60、gt60"
+                },
+                {
+                  "key": "hasRecording",
+                  "value": "true",
+                  "disabled": true,
+                  "description": "是否已有可回放录制"
+                },
+                {
+                  "key": "hasMinutes",
+                  "value": "true",
+                  "disabled": true,
+                  "description": "是否已有会议纪要"
+                }
+              ]
+            },
+            "description": "查询当前账号有权查看的会议。按需勾选筛选项，结果直接从响应的 rows 和 total 读取。"
+          }
         }
       ]
     },

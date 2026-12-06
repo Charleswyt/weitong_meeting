@@ -27,6 +27,9 @@ type Config struct {
 	Provider string // console | smtp
 	From     string // 发件人展示地址，如 charles_wyt@126.com
 	Subject  string
+	// ExposeDebugCode 为 true 时，即便走 SMTP 也会在接口响应里带回明文验证码，
+	// 方便联调页「一键复制」。正式环境务必保持 false。
+	ExposeDebugCode bool
 	// SMTP（网易 126 等）
 	SMTPHost     string
 	SMTPPort     int

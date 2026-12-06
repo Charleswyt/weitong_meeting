@@ -95,10 +95,33 @@ export function useViewport(): ViewportApi {
   const fold = ref<FoldSpan>(initial.fold)
   const appShell = ref(initial.appShell)
 
-  function sync() {
+  let viewportTimer: ReturnType<typeof setTimeout> | null = null
+
+  function sync(fromVisualViewport = false) {
     width.value = window.innerWidth
     height.value = window.innerHeight
-    const next = classify(width.value, height.value)
+    // 地址栏伸缩只改 visualViewport 高度；形态判定改用 screen，避免窄屏反复翻转 phone/tablet。
+    const formH = window.screen?.height || height.value
+    const next = fromVisualViewport
+      ? classify(width.value, Math.max(height.value, formH * 0.6))
+      : classify(
+          width.value,
+          isCoarsePointer() ? Math.max(height.value, formH * 0.55) : height.value,
+        )
+    // 宽度未跨断点时，勿因高度抖动改 tier（会触发会中强制宫格 + 播放器重建闪烁）
+    const widthTier = readTier(width.value)
+    if (fromVisualViewport && !isCoarsePointer() && widthTier === tier.value) {
+      clampDesktopZoom()
+      return
+    }
+    if (
+      next.tier === tier.value &&
+      next.fold === fold.value &&
+      next.appShell === appShell.value
+    ) {
+      clampDesktopZoom()
+      return
+    }
     tier.value = next.tier
     fold.value = next.fold
     appShell.value = next.appShell
@@ -109,20 +132,33 @@ export function useViewport(): ViewportApi {
     clampDesktopZoom()
   }
 
-  function onViewportChange() {
-    sync()
+  function onWindowResize() {
+    if (viewportTimer) clearTimeout(viewportTimer)
+    viewportTimer = setTimeout(() => {
+      viewportTimer = null
+      sync(false)
+    }, 80)
+  }
+
+  function onVisualViewportResize() {
+    if (viewportTimer) clearTimeout(viewportTimer)
+    viewportTimer = setTimeout(() => {
+      viewportTimer = null
+      sync(true)
+    }, 120)
   }
 
   onMounted(() => {
-    sync()
-    window.addEventListener('resize', onViewportChange, { passive: true })
-    window.visualViewport?.addEventListener('resize', onViewportChange)
-    window.screen?.orientation?.addEventListener?.('change', onViewportChange)
+    sync(false)
+    window.addEventListener('resize', onWindowResize, { passive: true })
+    window.visualViewport?.addEventListener('resize', onVisualViewportResize)
+    window.screen?.orientation?.addEventListener?.('change', onWindowResize)
   })
   onBeforeUnmount(() => {
-    window.removeEventListener('resize', onViewportChange)
-    window.visualViewport?.removeEventListener('resize', onViewportChange)
-    window.screen?.orientation?.removeEventListener?.('change', onViewportChange)
+    if (viewportTimer) clearTimeout(viewportTimer)
+    window.removeEventListener('resize', onWindowResize)
+    window.visualViewport?.removeEventListener('resize', onVisualViewportResize)
+    window.screen?.orientation?.removeEventListener?.('change', onWindowResize)
   })
 
   return {

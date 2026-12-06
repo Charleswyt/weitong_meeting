@@ -1775,7 +1775,7 @@ onBeforeUnmount(() => {
   /* 只有"压在视频画面上"的那一层不参与主题（两种主题下画面区都是暗的），
      集中成这一组 on-media 值；其余一律走全局 token，别再散写 slate 字面量。
      --rp-media-bg 与会中页 .im-video 同值，两页的画面底色保持一致。 */
-  --rp-media-bg: #1e293b;
+  --rp-media-bg: var(--media-stage-bg, #1e293b);
   --rp-on-media: #e2e8f0;
   --rp-on-media-dim: #94a3b8;
   --rp-on-media-border: rgba(226, 232, 240, 0.28);

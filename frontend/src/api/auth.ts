@@ -37,8 +37,13 @@ export function logout() {
 
 // autoLogin 免登录（临时方案，契约 §5.1）：公开端点、不带任何凭据，用哪个账号由服务端配置决定。
 // silent：开关没开时后端回的那句"免登录未开启"不是故障 —— 前端的动作是安静落回登录页，不该弹一条红。
-export async function autoLogin(): Promise<LoginResult> {
-  const res = await post<LoginResult>('/api/v1/auth/auto-login', {}, { silent: true })
+// timeoutMs：登录页冷启动探测宜短（未开免登录时多数会 403，不必空等默认 10s）。
+export async function autoLogin(opts?: { timeoutMs?: number }): Promise<LoginResult> {
+  const res = await post<LoginResult>(
+    '/api/v1/auth/auto-login',
+    {},
+    { silent: true, timeout: opts?.timeoutMs },
+  )
   return res.data!
 }
 
