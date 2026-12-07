@@ -1948,7 +1948,11 @@ async function reconcileAudioDevices(reason: "init" | "devicechange") {
     latestHeadset = headset;
     headsetAvailable.value = !!headset;
 
-    if (headset && (reason === "init" || appeared)) {
+    // 设置里点名了别的扬声器时，进会不要自动抢成耳机；新插入耳机（appeared）仍然切过去。
+    const pinnedSpeaker = media.effectivePrefs()?.speakerDeviceId || "";
+    const pinnedElsewhere =
+      !!pinnedSpeaker && !!headset && pinnedSpeaker !== headset.speakerId;
+    if (headset && ((reason === "init" && !pinnedElsewhere) || appeared)) {
       await useHeadset(
         appeared && reason === "devicechange" ? "plug" : "quiet",
       );
@@ -1970,7 +1974,7 @@ async function reconcileAudioDevices(reason: "init" | "devicechange") {
     }
     const pickedSpeaker = handheld
       ? null
-      : pickPreferredSpeakerId(devs, media.prefs.value?.speakerDeviceId);
+      : pickPreferredSpeakerId(devs, media.effectivePrefs()?.speakerDeviceId);
     if (pickedSpeaker?.deviceId) {
       const changed = activeSpeakerSinkId.value !== pickedSpeaker.deviceId;
       activeSpeakerSinkId.value = pickedSpeaker.deviceId;
@@ -2031,7 +2035,7 @@ async function leaveHeadset(next: "loudspeaker" | "earpiece") {
   if (!handheld) {
     const picked = pickPreferredSpeakerId(
       devs,
-      media.prefs.value?.speakerDeviceId,
+      media.effectivePrefs()?.speakerDeviceId,
     );
     if (picked.deviceId && !/headset|headphone|蓝牙|耳机/i.test(picked.label)) {
       activeSpeakerSinkId.value = picked.deviceId;
@@ -5190,13 +5194,33 @@ async function applyLaunchIntentOnce() {
 }
 
 async function onPrefsChanged() {
+  // 麦克风：重新采集并（换了设备时）重开音频发布，见 attachSelfMedia。
   await attachSelfMedia();
-  if (!handheld) {
-    await media.setElementSink(
-      [...streamRefs.values()],
-      media.effectivePrefs()?.speakerDeviceId || "",
-    );
+  if (handheld) return;
+  // 扬声器：设置里点名的那只要真的落到所有远端音频上。
+  // 过去只对视频元素 setSinkId、activeSpeakerSinkId 没更新，远端 <audio> 仍在旧设备出声，
+  // 之后新建的播放元素也会按旧值绑定。
+  const picked = media.effectivePrefs()?.speakerDeviceId || "";
+  if (
+    speakerRoute.value === "headset" &&
+    picked &&
+    picked !== activeSpeakerSinkId.value
+  ) {
+    // 用户明确换到另一只扬声器：不再被耳机自动路由压住。
+    speakerRoute.value = "loudspeaker";
+    setOutputRoute("loudspeaker");
   }
+  if (speakerRoute.value !== "headset") {
+    const devs = await navigator.mediaDevices
+      .enumerateDevices()
+      .catch(() => [] as MediaDeviceInfo[]);
+    activeSpeakerSinkId.value = pickPreferredSpeakerId(devs, picked).deviceId;
+  }
+  await media.setElementSink(
+    [...streamRefs.values()],
+    activeSpeakerSinkId.value,
+  );
+  await syncHeard(speakerMuted.value, activeSpeakerSinkId.value);
 }
 
 async function leave() {

@@ -846,7 +846,10 @@ function audioAttempts(p: UserSettingsVo | null): Array<MediaTrackConstraints | 
     autoGainControl: false,
   }
   const seen = new Set<string>()
-  return [bare, raw, buildAudioConstraints(p), true].filter((item) => {
+  // 点了具体麦克风就只在这只上重试；audio: true（系统默认麦）只给没点名的人用。
+  // 否则点名的那只环境很静时，最后一次 true 会拿到默认麦的有声轨顶替掉用户的选择。
+  const list = id ? [bare, raw, buildAudioConstraints(p)] : [bare, raw, buildAudioConstraints(p), true]
+  return list.filter((item) => {
     const key = JSON.stringify(item)
     if (seen.has(key)) return false
     seen.add(key)
@@ -952,6 +955,20 @@ export async function acquireMicrophoneTrack(
       }
       fallback?.stop()
       fallback = track
+    } catch (e) {
+      lastMicOpenError = e
+    }
+  }
+  if (!fallback && pinnedMicId(p?.microphoneDeviceId)) {
+    // 点名的那只彻底开不了（拔了/被占）才退到系统默认麦，总比没声音强。
+    try {
+      const track = await tryOnce(true)
+      if (track) {
+        setMicCaptureActive(true)
+        keepLoudspeakerOnHandheld()
+        lastMicOpenError = null
+        return track
+      }
     } catch (e) {
       lastMicOpenError = e
     }
