@@ -243,14 +243,14 @@ type ScheduleInput struct {
 	CloudRecord     bool
 	HostAccount     string
 	ParticipantIds  []int64
-	// LaunchKind：quick / scheduled / share / voice / interview。
+	// LaunchKind：quick / scheduled / share / voice / interview / class。
 	LaunchKind string
 }
 
 func NormalizeLaunchKind(kind string, scheduled bool) string {
 	k := strings.TrimSpace(strings.ToLower(kind))
 	switch k {
-	case "share", "voice", "quick", "scheduled", "interview":
+	case "share", "voice", "quick", "scheduled", "interview", "class":
 		return k
 	}
 	if scheduled {

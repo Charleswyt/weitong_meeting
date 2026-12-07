@@ -13,6 +13,7 @@ import (
 
 	"cloud-conference-backend/internal/controller/auth"
 	"cloud-conference-backend/internal/controller/chat"
+	"cloud-conference-backend/internal/controller/classroom"
 	"cloud-conference-backend/internal/controller/contact"
 	"cloud-conference-backend/internal/controller/dict"
 	"cloud-conference-backend/internal/controller/feedback"
@@ -81,6 +82,7 @@ var Main = gcmd.Command{
 		ensureMeetingEndReasonColumn(ctx)
 		ensureMeetingPasswordColumn(ctx)
 		ensureInterviewAccountTable(ctx)
+		service.EnsureClassroomTables(ctx)
 		service.EnsureAuthOtpTable(ctx)
 		ensureFollowupTable(ctx)
 		ensureUserLoginAuditTable(ctx)
@@ -142,6 +144,7 @@ var Main = gcmd.Command{
 		userCtrl := user.New(avatarSvc, userSvc, dictSvc)
 		netProbeCtrl := netprobe.New()
 		feedbackCtrl := feedback.New()
+		classroomCtrl := classroom.New(service.NewClassService(meetingSvc), authSvc)
 		contactCtrl := contact.New(service.NewContactService(emailProvider, meetingSvc))
 
 		// 头像字节在库里，出口是 GET /api/v1/users/{id}/avatar（下面路由注册处），
@@ -236,6 +239,32 @@ var Main = gcmd.Command{
 				g.POST("/:id/telemetry", meetingCtrl.Telemetry)
 			})
 
+			// 培训课堂：课程 / 课节 / 签到 / 作业 / 提醒。固定段（schedule、reminders…）写在带参路由之前。
+			group.Group("/classes", func(g *ghttp.RouterGroup) {
+				g.GET("/courses", classroomCtrl.ListCourses)
+				g.POST("/courses", classroomCtrl.CreateCourse)
+				g.GET("/courses/:id", classroomCtrl.CourseDetail)
+				g.PUT("/courses/:id", classroomCtrl.UpdateCourse)
+				g.POST("/courses/:id/archive", classroomCtrl.ArchiveCourse)
+				g.POST("/courses/:id/students", classroomCtrl.AddStudents)
+				g.DELETE("/courses/:id/students/:userId", classroomCtrl.RemoveStudent)
+				g.POST("/courses/:id/lessons", classroomCtrl.AddLessons)
+				g.POST("/courses/:id/homework", classroomCtrl.PublishHomework)
+				g.GET("/schedule", classroomCtrl.Schedule)
+				g.GET("/reminders", classroomCtrl.Reminders)
+				g.GET("/by-meeting/:meetingId", classroomCtrl.ByMeeting)
+				g.GET("/lessons/:id", classroomCtrl.LessonDetail)
+				g.PUT("/lessons/:id", classroomCtrl.UpdateLesson)
+				g.POST("/lessons/:id/cancel", classroomCtrl.CancelLesson)
+				g.POST("/lessons/:id/checkin", classroomCtrl.Checkin)
+				g.POST("/lessons/:id/checkin/open", classroomCtrl.OpenCheckin)
+				g.POST("/lessons/:id/checkin/close", classroomCtrl.CloseCheckin)
+				g.PUT("/lessons/:id/checkin/:userId", classroomCtrl.MarkCheckin)
+				g.GET("/homework/:id", classroomCtrl.HomeworkDetail)
+				g.DELETE("/homework/:id", classroomCtrl.DeleteHomework)
+				g.POST("/homework/:id/submit", classroomCtrl.SubmitHomework)
+				g.PUT("/homework/:id/grade/:userId", classroomCtrl.GradeHomework)
+			})
 			group.Group("/recordings", func(g *ghttp.RouterGroup) {
 				g.GET("/list", recordingCtrl.List)
 				g.GET("/:meetingId/playback", recordingCtrl.Playback)

@@ -1,5 +1,6 @@
 import csv
 import io
+import os
 import re
 import threading
 import wave
@@ -130,9 +131,13 @@ def samples(blob, minimum=0.35):
 class Models:
     def __init__(self, directory):
         self.path = Path(directory)
-        self.lock = threading.RLock()
+        # 识别与声纹各用各的锁：原先共用一把，声纹比对（hear 之后紧跟着的 voice）会把下一段识别堵住。
+        self.lock = threading.RLock()  # ASR
+        self.speaker_lock = threading.RLock()  # 声纹
         self.trans_lock = threading.RLock()
         self.asr = self.speaker = self.trans = None
+        # 识别线程数随机器核数走（2~4）；原来写死 2，核数富余时白白放着。
+        self.threads = max(2, min(4, (os.cpu_count() or 2) // 2))
 
     def hear(self, audio, language="auto"):
         import sherpa_onnx as so
@@ -142,7 +147,7 @@ class Models:
                 self.asr = so.OfflineRecognizer.from_sense_voice(
                     model=str(self.path / "asr.onnx"),
                     tokens=str(self.path / "tokens.txt"),
-                    num_threads=2,
+                    num_threads=self.threads,
                     use_itn=True,
                     language="auto",
                 )
@@ -161,7 +166,7 @@ class Models:
     def voice(self, audio):
         import sherpa_onnx as so
 
-        with self.lock:
+        with self.speaker_lock:
             if self.speaker is None:
                 cfg = so.SpeakerEmbeddingExtractorConfig(
                     model=str(self.path / "speaker.onnx"), num_threads=2

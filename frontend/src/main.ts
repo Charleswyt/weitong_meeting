@@ -29,6 +29,7 @@ import { ensureShareOrigin, resolvePostLoginPath } from '@/utils/joinFlow'
 import './styles/prototype.css'
 import './styles/overrides.css'
 import './styles/responsive.css'
+import './styles/classroom.css'
 
 // 本机用 localhost 打开时，提前把分享 origin 换成局域网 IP（微信/他机打不开 localhost）。
 void ensureShareOrigin()

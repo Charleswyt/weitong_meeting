@@ -542,7 +542,6 @@ async function handleSubmit() {
         durationMinutes: form.durationMinutes,
         cloudRecord: props.meeting.cloudRecord,
         muteOnJoin: props.meeting.muteOnJoin,
-        cameraOffOnJoin: props.meeting.cameraOffOnJoin,
         allowWaiting: props.meeting.allowWaiting,
       });
       ElMessage.success("面试已更新");

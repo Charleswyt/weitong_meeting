@@ -101,7 +101,6 @@ export function useViewport(): ViewportApi {
     width.value = window.innerWidth
     height.value = window.innerHeight
     // 地址栏伸缩只改 visualViewport 高度；形态判定改用 screen，避免窄屏反复翻转 phone/tablet。
-    const formW = window.screen?.width || width.value
     const formH = window.screen?.height || height.value
     const next = fromVisualViewport
       ? classify(width.value, Math.max(height.value, formH * 0.6))
