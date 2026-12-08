@@ -82,7 +82,6 @@ var Main = gcmd.Command{
 		ensureMeetingEndReasonColumn(ctx)
 		ensureMeetingPasswordColumn(ctx)
 		ensureInterviewAccountTable(ctx)
-		service.EnsureClassroomTables(ctx)
 		service.EnsureAuthOtpTable(ctx)
 		ensureUserLoginAuditTable(ctx)
 		ensureClientPrefTables(ctx)

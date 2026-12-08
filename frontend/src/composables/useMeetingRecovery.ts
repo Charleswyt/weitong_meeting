@@ -5,6 +5,7 @@ export type RecoveryState = 'idle' | 'offline' | 'recovering' | 'failed'
 export interface MeetingRecoveryOptions {
   /** 是否已完成入会且会议仍在活跃状态 */
   isActive: () => boolean
+  transportHealthy: () => boolean
   /** 重新拉起 WebSocket 信令连接 */
   reconnectWs: () => Promise<void>
   /** 恢复本端推流（摄像头/麦克风/屏幕共享） */
@@ -91,7 +92,7 @@ export function useMeetingRecovery(opts: MeetingRecoveryOptions) {
     if (document.visibilityState !== 'visible' || !opts.isActive()) return
     const gap = Date.now() - lastTickAt
     lastTickAt = Date.now()
-    if (gap >= SLEEP_GAP_THRESHOLD_MS) {
+    if (gap >= SLEEP_GAP_THRESHOLD_MS && !opts.transportHealthy()) {
       void triggerRecovery('检测到设备从休眠/后台唤醒')
     }
   }
@@ -105,7 +106,7 @@ export function useMeetingRecovery(opts: MeetingRecoveryOptions) {
       const now = Date.now()
       const gap = now - lastTickAt
       lastTickAt = now
-      if (gap >= SLEEP_GAP_THRESHOLD_MS && opts.isActive()) {
+      if (gap >= SLEEP_GAP_THRESHOLD_MS && opts.isActive() && !opts.transportHealthy()) {
         void triggerRecovery('检测到系统休眠唤醒')
       }
     }, SLEEP_DETECT_INTERVAL_MS)

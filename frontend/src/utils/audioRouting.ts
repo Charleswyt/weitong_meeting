@@ -152,7 +152,7 @@ type SinkMediaElement = HTMLMediaElement & { setSinkId?: (id: string) => Promise
 
 export async function applySinkIdToElement(el: HTMLMediaElement, sinkId: string): Promise<void> {
   const sinkEl = el as SinkMediaElement
-  if (!sinkId || typeof sinkEl.setSinkId !== 'function') return
+  if (typeof sinkEl.setSinkId !== 'function' || sinkEl.sinkId === sinkId) return
   try {
     await sinkEl.setSinkId(sinkId)
   } catch {
@@ -194,6 +194,6 @@ export async function syncAllRemoteAudioElements(
     const owner = el.dataset.ownerId || ''
     el.muted = muted || (!!hear && !!owner && !hear(owner))
     el.volume = vol
-    if (sinkId) await applySinkIdToElement(el, sinkId)
+    await applySinkIdToElement(el, sinkId)
   }
 }

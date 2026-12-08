@@ -58,6 +58,6 @@ func UpgradeMeetingSchema(ctx context.Context, db gdb.DB) error {
 				return fmt.Errorf("升级会后跟进和聊天附件表: %w", err)
 			}
 		}
-		return nil
+		return migrateClassroom(tx)
 	})
 }

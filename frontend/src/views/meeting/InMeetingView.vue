@@ -1495,6 +1495,7 @@ import {
   microphoneMeterRunning,
   primeMicrophoneMeter,
   useMediaSettings,
+  type MeetingMediaChange,
   wakeMicrophoneMeter,
 } from "@/composables/useMediaSettings";
 import { useViewport } from "@/composables/useViewport";
@@ -1730,6 +1731,14 @@ async function submitRenameSelf() {
 // 断网 / 休眠唤醒后的推拉流自动重连与状态提示
 const { recoveryState, recoveryMessage, triggerRecovery } = useMeetingRecovery({
   isActive: () => admitted.value && !!meetingId && meetingStore.inMeeting,
+  transportHealthy: () => ws.connected.value
+    && (cameraOn.value || micOn.value || sharing.value)
+    && ![...videoPlayers.values()].some(player => "failed" in player && typeof player.failed === "function" && player.failed())
+    && ![...audioPlayers.values()].some(player => player.failed?.())
+    && (!cameraOn.value || whip.connected())
+    && (!micOn.value || whipAudio.connected())
+    && (!sharing.value || whipScreen.connected())
+    && (!dualCameraOn.value || whipSecondary.connected()),
   reconnectWs: async () => {
     await ws.reconnectNow();
     const res = await getMeetingState(meetingId, true).catch(() => null);
@@ -1952,7 +1961,7 @@ async function reconcileAudioDevices(reason: "init" | "devicechange") {
     const pinnedSpeaker = media.effectivePrefs()?.speakerDeviceId || "";
     const pinnedElsewhere =
       !!pinnedSpeaker && !!headset && pinnedSpeaker !== headset.speakerId;
-    if (headset && ((reason === "init" && !pinnedElsewhere) || appeared)) {
+    if (headset && (reason === "init" ? !pinnedElsewhere : appeared)) {
       await useHeadset(
         appeared && reason === "devicechange" ? "plug" : "quiet",
       );
@@ -2047,36 +2056,47 @@ async function leaveHeadset(next: "loudspeaker" | "earpiece") {
   void resumeRemotePlayback();
 }
 
-async function switchMicTo(deviceId: string) {
-  if (!deviceId || !micOn.value) return;
-  const stream = selfStream.value;
-  // 先放开旧麦再开新麦。旧轨还占着采集时，Windows 会给新设备一条没有样本的轨，
-  // 转录读到的就是持续静音。
-  stream?.getAudioTracks().forEach((t) => {
-    stream.removeTrack(t);
-    t.stop();
+let micSwitchVersion = 0;
+let micSwitchQueue = Promise.resolve();
+let mediaStopped = false;
+
+function switchMicTo(deviceId: string) {
+  const version = ++micSwitchVersion;
+  const change = micSwitchQueue.then(async () => {
+    if (mediaStopped || version !== micSwitchVersion || !admitted.value) return;
+    const stream = selfStream.value;
+    if (!stream) return;
+    const old = stream.getAudioTracks();
+    if (deviceId && old.some(t => t.readyState === "live" && t.getSettings().deviceId === deviceId)) return;
+    // Some audio drivers require the previous microphone to be released first.
+    for (const t of old) { stream.removeTrack(t); t.stop(); }
+    if (!micOn.value) return;
+    const prefs = media.effectivePrefs();
+    const track = await acquireMicrophoneTrack({ ...prefs, microphoneDeviceId: deviceId } as NonNullable<typeof prefs>);
+    if (mediaStopped || version !== micSwitchVersion || !micOn.value || !selfStream.value) {
+      track?.stop();
+      return;
+    }
+    if (!track) {
+      micMissing.value = true;
+      await whipAudio.unpublish();
+      ElMessage.warning("未能打开麦克风，请检查设备或选择其他麦克风");
+      return;
+    }
+    micMissing.value = false;
+    selfStream.value.addTrack(track);
+    watchSpeaking(selfStream.value);
+    if (canPublish.value) {
+      await publishMicrophone(track);
+      if (mediaStopped || !micOn.value) await whipAudio.unpublish();
+    }
   });
-  const prefs = media.effectivePrefs();
-  const track = await acquireMicrophoneTrack({
-    ...(prefs || {}),
-    microphoneDeviceId: deviceId,
-  } as NonNullable<typeof prefs>);
-  if (!track) {
-    micMissing.value = true;
-    ElMessage.warning("这只麦克风没有采到声音，请换一只或检查是否被占用");
-    return;
-  }
-  micMissing.value = false;
-  if (stream) stream.addTrack(track);
-  else selfStream.value = new MediaStream([track]);
-  if (selfStream.value) watchSpeaking(selfStream.value);
-  try {
-    // 换了设备就重开音频发布。原地换轨时云端那条 RTSP 会停在静音上，转录不再出字。
-    if (canPublish.value) await publishMicrophone();
-  } catch (e) {
-    console.warn("[whip] 切换麦克风失败，回退重推", e);
-    await publishMicrophone().catch(() => undefined);
-  }
+  micSwitchQueue = change.catch(e => {
+    if (mediaStopped || version !== micSwitchVersion) return;
+    const message = describePublishError(e, "麦克风切换失败，请重新选择设备");
+    if (message) ElMessage.error(message);
+  });
+  return micSwitchQueue;
 }
 
 let flippingCamera = false;
@@ -3585,10 +3605,8 @@ async function ensureLiveMicTrack(): Promise<MediaStreamTrack | null> {
     existing.stop();
   }
   const prefs = media.effectivePrefs();
-  const micId =
-    speakerRoute.value === "headset" && latestHeadset?.micId
-      ? latestHeadset.micId
-      : prefs?.microphoneDeviceId;
+  const micId = prefs?.microphoneDeviceId ||
+    (speakerRoute.value === "headset" ? latestHeadset?.micId : "");
   const track = await acquireMicrophoneTrack(
     prefs
       ? { ...prefs, microphoneDeviceId: micId || prefs.microphoneDeviceId }
@@ -3636,8 +3654,8 @@ async function recoverMicrophone(reason: string) {
   }
 }
 
-async function publishMicrophone(): Promise<boolean> {
-  const at = await ensureLiveMicTrack();
+async function publishMicrophone(selected?: MediaStreamTrack): Promise<boolean> {
+  const at = selected ?? await ensureLiveMicTrack();
   if (!at) return false;
   at.enabled = true;
   setMicCaptureActive(true);
@@ -3645,7 +3663,7 @@ async function publishMicrophone(): Promise<boolean> {
   // 系统拔插耳机或麦克风被其它程序抢占导致音轨意外 ended 时，自动补采并重推，避免 UI 显示开麦但对方无声。
   const onEnded = () => {
     at.removeEventListener("ended", onEnded);
-    if (micOn.value && canPublish.value) void recoverMicrophone("音轨意外中断");
+    if (micOn.value && canPublish.value && selfStream.value?.getAudioTracks().some(t => t === at)) void recoverMicrophone("音轨意外中断");
   };
   at.addEventListener("ended", onEnded, { once: true });
   await whipAudio.publish(new MediaStream([at]), {
@@ -5194,29 +5212,23 @@ async function applyLaunchIntentOnce() {
   }
 }
 
-async function onPrefsChanged() {
-  // 麦克风：重新采集并（换了设备时）重开音频发布，见 attachSelfMedia。
-  await attachSelfMedia();
-  if (handheld) return;
-  // 扬声器：设置里点名的那只要真的落到所有远端音频上。
-  // 过去只对视频元素 setSinkId、activeSpeakerSinkId 没更新，远端 <audio> 仍在旧设备出声，
-  // 之后新建的播放元素也会按旧值绑定。
+async function onPrefsChanged(changes: MeetingMediaChange[]) {
+  if (mediaStopped) return;
+  if (changes.includes("speaker")) await applySpeakerPreference();
+  if (changes.includes("video")) {
+    await attachSelfMedia();
+  } else if (changes.includes("microphone")) {
+    await switchMicTo(media.effectivePrefs()?.microphoneDeviceId || "");
+  }
+}
+
+async function applySpeakerPreference() {
   const picked = media.effectivePrefs()?.speakerDeviceId || "";
-  if (
-    speakerRoute.value === "headset" &&
-    picked &&
-    picked !== activeSpeakerSinkId.value
-  ) {
-    // 用户明确换到另一只扬声器：不再被耳机自动路由压住。
+  if (speakerRoute.value === "headset" && picked !== activeSpeakerSinkId.value) {
     speakerRoute.value = "loudspeaker";
     setOutputRoute("loudspeaker");
   }
-  if (speakerRoute.value !== "headset") {
-    const devs = await navigator.mediaDevices
-      .enumerateDevices()
-      .catch(() => [] as MediaDeviceInfo[]);
-    activeSpeakerSinkId.value = pickPreferredSpeakerId(devs, picked).deviceId;
-  }
+  activeSpeakerSinkId.value = picked === "default" ? "" : picked;
   await media.setElementSink(
     [...streamRefs.values()],
     activeSpeakerSinkId.value,
@@ -5260,6 +5272,8 @@ async function endAll() {
 }
 
 function stopTicker() {
+  mediaStopped = true;
+  ++micSwitchVersion;
   if (rateTimer !== null) clearInterval(rateTimer);
   rateTimer = null;
   if (statBarTimer !== null) window.clearTimeout(statBarTimer);

@@ -160,10 +160,14 @@ export function useWhipPublish(getMeetingId: () => number) {
   }
 
   async function publish(stream: MediaStream, opts: PublishOptions): Promise<RTCPeerConnection> {
+    opts.onState?.('new')
     const attempt = startPublish(stream, opts)
     starting = attempt
     try { return await attempt }
-    finally { if (starting === attempt) starting = null }
+    catch (error) {
+      if (starting === attempt) opts.onState?.('failed')
+      throw error
+    } finally { if (starting === attempt) starting = null }
   }
 
   async function publicationIdWhenReady() {
@@ -320,7 +324,7 @@ export function useWhipPublish(getMeetingId: () => number) {
     // 发布"被接受"不等于"通了"：ICE/DTLS 没起来时上游只会挂着一条 not-ready 的发布，
     // 别人既看不到画面也听不到声音。状态必须报出来，不能静默。
     conn.addEventListener('connectionstatechange', () => {
-      opts.onState?.(conn.connectionState)
+      if (pc === conn) opts.onState?.(conn.connectionState)
     })
     // 发送码率/字节只能本地测：累计 outbound-rtp 的字节增量 / 时间差（≥250ms 基线）。
     if (opts.onRate || opts.onBytes || opts.onVideoSample) {
@@ -363,6 +367,7 @@ export function useWhipPublish(getMeetingId: () => number) {
     publishedSpec = spec
     pc = conn
     publicationId = newPubId
+    opts.onState?.(conn.connectionState)
     return conn
   }
 
@@ -446,5 +451,5 @@ export function useWhipPublish(getMeetingId: () => number) {
     }
   }
 
-  return { publish, unpublish, republishVideo, publicationIdWhenReady, canReplaceVideoTrack, published: () => !!publicationId, publicationIdOf: () => publicationId, replaceVideoTrack, replaceAudioTrack, readAudioLevel }
+  return { connected: () => pc?.connectionState === 'connected', publish, unpublish, republishVideo, publicationIdWhenReady, canReplaceVideoTrack, published: () => !!publicationId, publicationIdOf: () => publicationId, replaceVideoTrack, replaceAudioTrack, readAudioLevel }
 }

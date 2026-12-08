@@ -1,15 +1,15 @@
-package service
+package migrations
 
 import (
-	"context"
+	"fmt"
 
-	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/database/gdb"
 )
 
-// EnsureClassroomTables 培训课堂：课程 / 学员 / 课节 / 签到 / 作业 / 提交。
+// migrateClassroom 培训课堂：课程 / 学员 / 课节 / 签到 / 作业 / 提交。
 // 时间列用 VARCHAR(19) 本地时间串（SQLite 的 DATETIME 会被驱动当 UTC 解析，且 CURRENT_TIMESTAMP 恒为 UTC），
 // 一律由 Go 侧写全，别加 DB 默认值。
-func EnsureClassroomTables(ctx context.Context) {
+func migrateClassroom(tx gdb.TX) error {
 	ddls := []string{
 		`CREATE TABLE IF NOT EXISTS class_course (
 			ID INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,8 +80,9 @@ func EnsureClassroomTables(ctx context.Context) {
 		)`,
 	}
 	for _, ddl := range ddls {
-		if _, err := g.DB().Exec(ctx, ddl); err != nil {
-			g.Log().Warningf(ctx, "培训课堂建表/索引失败: %v", err)
+		if _, err := tx.Exec(ddl); err != nil {
+			return fmt.Errorf("升级培训课堂表: %w", err)
 		}
 	}
+	return nil
 }

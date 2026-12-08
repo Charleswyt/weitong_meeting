@@ -34,8 +34,14 @@ func TestMeetingSchemaAndEndEvents(t *testing.T) {
 	exec("CREATE TABLE meeting_appointment (ID INTEGER PRIMARY KEY, STATUS TEXT, END_REASON TEXT, CREATOR_ID INTEGER DEFAULT 0, UPDATED_AT TIMESTAMP, DELETED_AT TIMESTAMP)")
 	exec("INSERT INTO meeting_appointment(ID,STATUS,UPDATED_AT) VALUES(1,'running',NULL),(2,'running',NULL),(3,'cancelled',NULL),(4,'ended','2021-09-01 12:00:00'),(5,'running',NULL)")
 	must(UpgradeMeetingSchema(ctx, db))
+	exec("INSERT INTO class_course(TITLE,TEACHER_ID) VALUES('migration check',7)")
 	exec("INSERT INTO user_contact(OWNER_ID,CONTACT_ID,REMARK) VALUES(1,2,'private')")
 	must(UpgradeMeetingSchema(ctx, db))
+	classCount, err := db.GetValue(ctx, "SELECT count(*) FROM class_course WHERE TEACHER_ID=7")
+	must(err)
+	if classCount.Int() != 1 {
+		t.Fatal("重复升级没有保留课堂数据")
+	}
 	exec("CREATE TABLE meeting_attendance(APPOINTMENT_ID INTEGER, USER_ID INTEGER)")
 	exec("UPDATE meeting_appointment SET CREATOR_ID=6 WHERE ID=1")
 	exec("INSERT INTO meeting_attendance VALUES(1,7),(2,8)")

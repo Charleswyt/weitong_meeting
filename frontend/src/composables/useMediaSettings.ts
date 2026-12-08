@@ -159,6 +159,8 @@ function effectivePrefs(): UserSettingsVo | null {
   }
 }
 
+export type MeetingMediaChange = 'video' | 'microphone' | 'speaker'
+
 export function useMediaSettings() {
   const localStream = ref<MediaStream | null>(null)
   // 背景虚化降级时的中文原因，由页面就近展示；成功处理时保持为空。

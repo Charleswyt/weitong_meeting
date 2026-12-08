@@ -14,32 +14,32 @@
         <el-tab-pane label="设备" name="devices">
       <el-form label-position="top">
         <el-form-item label="摄像头">
-          <el-select v-model="cameraDevice" style="width: 100%" @change="apply">
+          <el-select v-model="cameraDevice" style="width: 100%" @change="apply('video')">
             <el-option value="__default__" :label="defaultDeviceName(devices.cameras, '摄像头')" />
             <el-option v-for="d in namedDevices(devices.cameras)" :key="d.deviceId" :label="labelOf(d, '摄像头')" :value="d.deviceId" />
           </el-select>
         </el-form-item>
         <el-form-item label="麦克风">
-          <el-select v-model="micDevice" style="width: 100%" @change="apply">
+          <el-select v-model="micDevice" style="width: 100%" @change="apply('microphone')">
             <el-option value="__default__" :label="defaultDeviceName(devices.microphones, '麦克风')" />
             <el-option v-for="d in namedDevices(devices.microphones)" :key="d.deviceId" :label="labelOf(d, '麦克风')" :value="d.deviceId" />
           </el-select>
         </el-form-item>
         <el-form-item label="扬声器">
-          <el-select v-model="speakerDevice" style="width: 100%" @change="apply">
+          <el-select v-model="speakerDevice" style="width: 100%" @change="apply('speaker')">
             <el-option value="__default__" :label="defaultDeviceName(devices.speakers, '扬声器')" />
             <el-option v-for="d in namedDevices(devices.speakers)" :key="d.deviceId" :label="labelOf(d, '扬声器')" :value="d.deviceId" />
           </el-select>
         </el-form-item>
         <el-form-item label="麦克风音量">
-          <el-slider v-model="micVolume" :min="0" :max="100" @change="apply" />
+          <el-slider v-model="micVolume" :min="0" :max="100" @change="apply()" />
         </el-form-item>
         <div class="msp-switch-grid">
           <el-form-item label="画质降噪与弱光增强">
             <el-switch v-model="videoEnhance" @change="applyEnhance" />
           </el-form-item>
           <el-form-item label="背景虚化">
-            <el-switch v-model="bgBlur" @change="apply" />
+            <el-switch v-model="bgBlur" @change="apply('video')" />
           </el-form-item>
           <el-form-item label="人脸增强">
             <el-switch v-model="faceEnabled" :disabled="!faceSupported" @change="applyFace" />
@@ -62,13 +62,13 @@
 import VideoDeliverySettings from '@/components/VideoDeliverySettings.vue'
 import type { VideoKind, VideoDelivery } from '@/utils/videoDelivery'
 import { ref } from 'vue'
-import { useMediaSettings } from '@/composables/useMediaSettings'
+import { useMediaSettings, type MeetingMediaChange } from '@/composables/useMediaSettings'
 import { useFaceEnhancement } from '@/composables/useFaceEnhancement'
 
 defineProps<{ modelValue: boolean; applyLive?: (kind: VideoKind, value: VideoDelivery) => Promise<boolean> }>()
-const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'changed'): void }>()
+const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'changed', changes: MeetingMediaChange[]): void }>()
 
-const { prefs, devices, error, bgBlurNotice, videoEnhanceEnabled, setVideoEnhance, loadPreferences, savePreferences, enumerateDevices } = useMediaSettings()
+const { prefs, devices, error, bgBlurNotice, videoEnhanceEnabled, setVideoEnhance, effectivePrefs, loadPreferences, savePreferences, enumerateDevices } = useMediaSettings()
 const { supported: faceSupported, enabled: faceEnabled, notice: faceNotice, loadSupport: loadFaceSupport, setEnabled: setFaceEnabled } = useFaceEnhancement()
 
 const tab = ref('devices')
@@ -82,6 +82,8 @@ const statusText = ref('')
 const statusClass = ref('')
 let statusTimer: number | null = null
 let applyTimer: number | null = null
+const pendingChanges = new Set<MeetingMediaChange>()
+let saving = Promise.resolve()
 
 function showStatus(text: string, kind: 'ok' | 'err' | 'info' = 'ok') {
   statusText.value = text
@@ -97,7 +99,8 @@ async function syncFromPrefs() {
   tab.value = 'devices'
   statusText.value = ''
   statusClass.value = ''
-  const p = await loadPreferences()
+  await loadPreferences()
+  const p = effectivePrefs()
   cameraDevice.value = storedDevice(p?.cameraDeviceId)
   micDevice.value = storedDevice(p?.microphoneDeviceId)
   speakerDevice.value = storedDevice(p?.speakerDeviceId)
@@ -132,30 +135,34 @@ function storedDevice(id?: string) {
   return !id || id === 'default' ? '__default__' : id
 }
 
-async function apply() {
-  // 滑块连续拖动会连发 change：合并到一次保存，状态文案写在弹窗内，避免全局 Toast 刷屏。
+function apply(change?: MeetingMediaChange) {
+  if (change) pendingChanges.add(change)
   if (applyTimer) window.clearTimeout(applyTimer)
   applyTimer = window.setTimeout(() => {
-    void doApply()
-  }, 180)
-}
-
-async function doApply() {
-  if (!prefs.value) await loadPreferences()
-  if (!prefs.value) {
-    showStatus('偏好加载失败，无法保存', 'err')
-    return
-  }
-  try {
-    await savePreferences({
-      ...prefs.value,
+    applyTimer = null
+    const changes = [...pendingChanges]
+    pendingChanges.clear()
+    const values = {
       cameraDeviceId: deviceIdOf(cameraDevice.value),
       microphoneDeviceId: deviceIdOf(micDevice.value),
       speakerDeviceId: deviceIdOf(speakerDevice.value),
       micVolume: micVolume.value,
-      vbMode: bgBlur.value ? 'blur' : 'off',
-    })
-    emit('changed')
+      vbMode: bgBlur.value ? 'blur' as const : 'off' as const,
+    }
+    saving = saving.then(() => doApply(changes, values))
+  }, 180)
+}
+
+async function doApply(changes: MeetingMediaChange[], values: Pick<NonNullable<typeof prefs.value>,
+  'cameraDeviceId' | 'microphoneDeviceId' | 'speakerDeviceId' | 'micVolume' | 'vbMode'>) {
+  try {
+    if (!prefs.value) await loadPreferences()
+    if (!prefs.value) {
+      showStatus('偏好加载失败，无法保存', 'err')
+      return
+    }
+    await savePreferences({ ...prefs.value, ...values })
+    if (changes.length) emit('changed', changes)
     showStatus('已应用')
   } catch {
     // 失败提示由 request.ts 拦截器统一弹后端 msg（第 7 项），这里不再叠第二条、也不自造文案
@@ -175,7 +182,7 @@ async function applyFace() {
 
 function applyEnhance() {
   setVideoEnhance(videoEnhance.value)
-  emit('changed')
+  emit('changed', ['video'])
   showStatus(videoEnhance.value ? '画质降噪已开启' : '画质降噪已关闭', 'info')
 }
 </script>
