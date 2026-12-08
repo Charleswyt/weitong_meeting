@@ -448,6 +448,16 @@ func (c *Controller) Precheck(r *ghttp.Request) {
 		response.Ok(r, v1.MeetingPrecheckRes{Joinable: false, Message: "会议已结束"})
 		return
 	}
+	if local != nil {
+		if err := service.CheckJoinNotTooEarly(local, gtime.Now().Time); err != nil {
+			message := "会议尚未开始，请稍后再进入"
+			if msg := errs.BizMessage(err); msg != "" {
+				message = msg
+			}
+			response.Ok(r, v1.MeetingPrecheckRes{Joinable: false, Message: message})
+			return
+		}
+	}
 	requiresPassword := false
 	if local != nil && local.MeetingPassword != "" {
 		cu := c.callerOf(r)
@@ -559,6 +569,17 @@ func (c *Controller) Join(r *ghttp.Request) {
 		response.Fail(r, "当前账户已经过期")
 		return
 	}
+	// 预约/面试/课堂：未到可入会窗口一律拒绝，避免未开始就占成 running、挡住同账号开别的会。
+	if local != nil {
+		if err := service.CheckJoinNotTooEarly(local, gtime.Now().Time); err != nil {
+			if msg := errs.BizMessage(err); msg != "" {
+				response.Fail(r, msg)
+				return
+			}
+			response.Fail(r, "会议尚未开始，请稍后再进入")
+			return
+		}
+	}
 	endpointType, deviceID := service.JoinEndpoint(r.Context())
 	if edge != "" {
 		endpointType, deviceID = "ship", edge
@@ -610,7 +631,8 @@ func (c *Controller) Join(r *ghttp.Request) {
 		if local.StartedAt == nil && result.Meeting.StartedAtMs() > 0 {
 			c.meetingSvc.BackfillStartedAt(r.Context(), local.Id, gtime.NewFromTimeStamp(result.Meeting.StartedAtMs()/1000))
 		}
-		if local.Status == consts.MeetingStatusScheduled {
+		// 只有到了开始时间才标 running。未到点就标 running 会被「已有进行中会议」挡住开新会。
+		if service.ShouldMarkRunningOnJoin(local, gtime.Now().Time) {
 			c.meetingSvc.MarkRunning(r.Context(), local.Id)
 			status = consts.MeetingStatusRunning
 		}
@@ -675,6 +697,9 @@ func (c *Controller) Leave(r *ghttp.Request) {
 		// 用户要的"离开"此刻已经成立，再回一句报错就是把成功说成故障（第 40 项）。
 		glog.Warningf(r.Context(), "离会时本地已无会话 meeting=%d user=%d，按已完成处理", req.MeetingId, userId)
 		c.registry.Leave(req.MeetingId, userId)
+		if len(c.registry.SessionsSnapshot(req.MeetingId)) == 0 {
+			c.meetingSvc.RevertPrematureRunning(r.Context(), req.MeetingId)
+		}
 		response.OkWithMessage(r, "已离开会议")
 		return
 	}
@@ -686,17 +711,23 @@ func (c *Controller) Leave(r *ghttp.Request) {
 		c.releaseWhepSessions(r, room.TakeWhepForUser(userId))
 	}
 	if err := c.adapter.LeaveMeeting(r.Context(), sess.ParticipantToken); err != nil {
+		// 本地会话必须先拆掉：上游偶发失败不能把人卡在「已有进行中会议」里。
+		// 上游已无此端 / 会已散，与离开成功等价。
 		if !isAlreadyGoneUpstream(err) {
-			response.FailSystem(r, "离开会议失败", err)
-			return
+			glog.Warningf(r.Context(), "离会时上游返回失败 meeting=%d user=%d: %v（本地仍按已离开处理）", req.MeetingId, userId, err)
+		} else {
+			glog.Warningf(r.Context(), "离会时上游已无此端 meeting=%d user=%d: %v", req.MeetingId, userId, err)
 		}
-		// 上游已经把这个端判死（同账号被顶号、心跳超时）或会已散：离开这个动作没有还能失败的对象。
-		glog.Warningf(r.Context(), "离会时上游已无此端 meeting=%d user=%d: %v", req.MeetingId, userId, err)
 	}
 	c.registry.Leave(req.MeetingId, userId)
-	if !thirdparty.OceanFederation() && !c.adapter.IsSinosatV1(r.Context()) {
-		if m, err := c.meetingSvc.GetDetail(r.Context(), req.MeetingId); err == nil && m != nil && m.CreatorId == userId {
+	roomEmpty := len(c.registry.SessionsSnapshot(req.MeetingId)) == 0
+	if m, err := c.meetingSvc.GetDetail(r.Context(), req.MeetingId); err == nil && m != nil {
+		if m.CreatorId == userId {
 			c.meetingSvc.MarkHostLeft(req.MeetingId, userId)
+		}
+		// 未到开始时间就进过会的人全走了：立刻拨回 scheduled，别占着「进行中」。
+		if roomEmpty {
+			c.meetingSvc.RevertPrematureRunning(r.Context(), req.MeetingId)
 		}
 	}
 	response.OkWithMessage(r, "已离开会议")

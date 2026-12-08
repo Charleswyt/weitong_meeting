@@ -69,10 +69,10 @@ var Main = gcmd.Command{
 			if n := meetingSvc.ReconcileStaleRunning(ctx); n > 0 {
 				glog.Infof(ctx, "核对并回写 %d 场已结束会议", n)
 			}
-			if !thirdparty.OceanFederation() && !adapter.IsSinosatV1(ctx) {
-				if n := meetingSvc.AutoEndIfHostAbsent(ctx, registry, 5*time.Minute); n > 0 {
-					glog.Infof(ctx, "开会人退出超 5 分钟，自动结束 %d 场会议", n)
-				}
+			// 云端 / Ocean 同样要清：否则主持人提前进会后离开，预约单一直挂 running，
+			// 同账号会被「已有进行中会议」挡住开不了别的会。
+			if n := meetingSvc.AutoEndIfHostAbsent(ctx, registry, 5*time.Minute); n > 0 {
+				glog.Infof(ctx, "开会人退出超 5 分钟，自动结束 %d 场会议", n)
 			}
 		}
 		if err := migrations.UpgradeMeetingSchema(ctx, g.DB()); err != nil {
@@ -151,6 +151,9 @@ var Main = gcmd.Command{
 		// 不再有本地静态目录 —— 磁盘上那一份既不在备份里，也不在任何鉴权之后。
 
 		websocket.DefaultHub.Init(adapter, registry)
+		websocket.DefaultHub.SetOnRoomEmpty(func(ctx context.Context, meetingId int64) {
+			meetingSvc.RevertPrematureRunning(ctx, meetingId)
+		})
 		observability.Default.BindRuntime(registry.Stats, websocket.DefaultHub.ClientCount)
 		s.BindHandler("GET:/healthz", observability.HealthHandler)
 		s.BindHandler("GET:/readyz", observability.ReadyHandler)

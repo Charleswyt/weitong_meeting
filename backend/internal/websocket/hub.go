@@ -31,6 +31,8 @@ type Hub struct {
 	adapter  *thirdparty.Adapter
 	registry *session.Registry
 	rooms    map[int64]*Room
+	// onRoomEmpty 会议室会话走光时回调（幽灵回收、上游踢人），用于拨回误标的 running。
+	onRoomEmpty func(ctx context.Context, meetingId int64)
 }
 
 var DefaultHub = &Hub{rooms: make(map[int64]*Room)}
@@ -38,6 +40,11 @@ var DefaultHub = &Hub{rooms: make(map[int64]*Room)}
 func (h *Hub) Init(adapter *thirdparty.Adapter, registry *session.Registry) {
 	h.adapter = adapter
 	h.registry = registry
+}
+
+// SetOnRoomEmpty 注册「会议室已空」回调；cmd 启动时注入 MeetingService.RevertPrematureRunning。
+func (h *Hub) SetOnRoomEmpty(fn func(ctx context.Context, meetingId int64)) {
+	h.onRoomEmpty = fn
 }
 
 // ClientCount 返回当前所有会议房间内的活跃 WebSocket 连接数，供 /metrics 采集。
@@ -401,6 +408,10 @@ func (room *Room) heartbeatAll(ctx context.Context) {
 		// 主动 /leave 不在此列：那场会可能还在开，对它说"已结束"是撒谎。
 		if reclaimed > 0 {
 			room.announceMeetingEnded(ctx)
+		}
+		// 未到开始时间的误标 running：人走光后拨回 scheduled，别继续占「进行中」。
+		if room.hub.onRoomEmpty != nil {
+			room.hub.onRoomEmpty(ctx, room.meetingId)
 		}
 		room.hub.retireRoom(room.meetingId)
 	}
