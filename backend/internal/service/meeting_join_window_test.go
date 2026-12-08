@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -22,8 +23,17 @@ func TestCheckJoinNotTooEarly(t *testing.T) {
 	tooEarly := start.Add(-30 * time.Minute)
 	if err := CheckJoinNotTooEarly(m, tooEarly); err == nil {
 		t.Fatal("距开始还有 30 分钟应拒绝入会")
-	} else if errs.BizMessage(err) == "" {
-		t.Fatalf("应返回业务文案, got %v", err)
+	} else {
+		msg := errs.BizMessage(err)
+		if msg == "" {
+			t.Fatalf("应返回业务文案, got %v", err)
+		}
+		if !strings.Contains(msg, "会议尚未开始") || !strings.Contains(msg, "2026-12-08 15:00") {
+			t.Fatalf("提示应说明尚未开始并带真实时间, got %q", msg)
+		}
+		if strings.Contains(msg, "01-02 15:04") {
+			t.Fatalf("不能再打出 gtime 字面量 01-02 15:04, got %q", msg)
+		}
 	}
 
 	withinWindow := start.Add(-10 * time.Minute)

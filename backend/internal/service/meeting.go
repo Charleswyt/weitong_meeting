@@ -419,10 +419,11 @@ func (s *MeetingService) Start(ctx context.Context, id, userId int64, account st
 }
 
 // interviewEarlyJoinMinutes 面试/预约允许提前入会的分钟数（主持人布置、面试者调试设备）。
+// 更早只提示「未到时间」，不建会话、不改预约状态。
 const interviewEarlyJoinMinutes = 15
 
 // CheckJoinNotTooEarly 拒绝「离开始时间还太早」的入会。
-// 未到点就入会会把预约单误标成 running，挡住同账号开别的会，且人走了状态还挂着。
+// 要求：未到点只告知时间，不要进会；即便误入，离开也必须干净，且不影响开/加其他会。
 func CheckJoinNotTooEarly(m *entity.MeetingAppointment, now time.Time) error {
 	if m == nil || m.StartTime == nil {
 		return nil
@@ -433,9 +434,11 @@ func CheckJoinNotTooEarly(m *entity.MeetingAppointment, now time.Time) error {
 	}
 	openAt := m.StartTime.Time.Add(-time.Duration(interviewEarlyJoinMinutes) * time.Minute)
 	if now.Before(openAt) {
+		// gtime.Format 走 PHP 格式（Y-m-d H:i），不能写成 Go 的 "01-02 15:04"，
+		// 否则会原样打出字面量「01-02 15:04」，和真实开会日对不上。
 		return errs.Bizf(
-			"会议将于 %s 开始，最早可提前 %d 分钟进入，请稍后再试",
-			m.StartTime.Format("01-02 15:04"),
+			"会议尚未开始（将于 %s），最早可提前 %d 分钟进入",
+			m.StartTime.Format("Y-m-d H:i"),
 			interviewEarlyJoinMinutes,
 		)
 	}
@@ -628,6 +631,12 @@ func (s *MeetingService) AutoEndIfEmpty(ctx context.Context, registry *session.R
 	for _, m := range running {
 		activeIds[m.Id] = struct{}{}
 		if len(registry.SessionsSnapshot(m.Id)) > 0 {
+			s.clearEmptySince(m.Id)
+			continue
+		}
+
+		// 未到开始时间却被误标 running：空房时拨回 scheduled，绝不能结束预约。
+		if s.RevertPrematureRunning(ctx, m.Id) {
 			s.clearEmptySince(m.Id)
 			continue
 		}
