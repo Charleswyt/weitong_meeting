@@ -720,15 +720,8 @@ func (c *Controller) Leave(r *ghttp.Request) {
 		}
 	}
 	c.registry.Leave(req.MeetingId, userId)
-	roomEmpty := len(c.registry.SessionsSnapshot(req.MeetingId)) == 0
-	if m, err := c.meetingSvc.GetDetail(r.Context(), req.MeetingId); err == nil && m != nil {
-		if m.CreatorId == userId {
-			c.meetingSvc.MarkHostLeft(req.MeetingId, userId)
-		}
-		// 未到开始时间就进过会的人全走了：立刻拨回 scheduled，别占着「进行中」。
-		if roomEmpty {
-			c.meetingSvc.RevertPrematureRunning(r.Context(), req.MeetingId)
-		}
+	if len(c.registry.SessionsSnapshot(req.MeetingId)) == 0 {
+		c.meetingSvc.RevertPrematureRunning(r.Context(), req.MeetingId)
 	}
 	response.OkWithMessage(r, "已离开会议")
 }

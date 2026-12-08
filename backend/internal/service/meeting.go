@@ -36,16 +36,15 @@ type MeetingService struct {
 	// 前端要拿一个能访问 /meetings/{id}/... 的键，本库主键不够用。
 	roomKey func(localId int64, externalNo string) int64
 
-	// hostAbsentSince 记录「开会人（CreatorId）已退出但会议仍在 running」的起始时刻，
-	// 超过 5 分钟仍未重新入会则自动结束会议并标记 abnormal_exit，避免会议室持续被占用。
-	hostAbsentMu    sync.Mutex
-	hostAbsentSince map[int64]time.Time
+	// emptySince 记录本服务首次观察到房间内没有参会者的时刻。
+	emptyMu    sync.Mutex
+	emptySince map[int64]time.Time
 }
 
 func NewMeetingService(adapter *thirdparty.Adapter) *MeetingService {
 	return &MeetingService{
-		adapter:         adapter,
-		hostAbsentSince: make(map[int64]time.Time),
+		adapter:    adapter,
+		emptySince: make(map[int64]time.Time),
 	}
 }
 
@@ -482,7 +481,7 @@ func (s *MeetingService) RevertPrematureRunning(ctx context.Context, id int64) b
 		glog.Warningf(ctx, "会议室已空，回退会议 %d 为 scheduled 失败: %v", id, err)
 		return false
 	}
-	s.ClearHostAbsent(id)
+	s.clearEmptySince(id)
 	glog.Infof(ctx, "会议室已空且未到开始时间，会议 %d 已从 running 回退为 scheduled", id)
 	return true
 }
@@ -498,7 +497,7 @@ func (s *MeetingService) Stop(ctx context.Context, id, userId int64) (string, er
 			if err := s.writeStatus(ctx, id, consts.MeetingStatusEnded, consts.MeetingEndReasonNormal, 0); err != nil {
 				return "", err
 			}
-			s.ClearHostAbsent(id)
+			s.clearEmptySince(id)
 			return "", nil
 		}
 		return reason, nil
@@ -506,7 +505,7 @@ func (s *MeetingService) Stop(ctx context.Context, id, userId int64) (string, er
 	if err := s.ConfirmHostEnd(ctx, id); err != nil {
 		return "", err
 	}
-	s.ClearHostAbsent(id)
+	s.clearEmptySince(id)
 	return "", nil
 }
 
@@ -600,32 +599,17 @@ func (s *MeetingService) writeStatus(ctx context.Context, id int64, status, endR
 	return err
 }
 
-// MarkHostLeft 记录开会人离开时刻（主动离会或幽灵回收时调用），用于 5 分钟超时自动结束计时。
-func (s *MeetingService) MarkHostLeft(meetingId, userId int64) {
-	if !session.IsManaged(meetingId) {
-		return
-	}
-	s.hostAbsentMu.Lock()
-	defer s.hostAbsentMu.Unlock()
-	if s.hostAbsentSince == nil {
-		s.hostAbsentSince = make(map[int64]time.Time)
-	}
-	if _, exists := s.hostAbsentSince[meetingId]; !exists {
-		s.hostAbsentSince[meetingId] = time.Now()
-	}
+// clearEmptySince 清除空房计时。
+func (s *MeetingService) clearEmptySince(meetingId int64) {
+	s.emptyMu.Lock()
+	delete(s.emptySince, meetingId)
+	s.emptyMu.Unlock()
 }
 
-// ClearHostAbsent 清除某场会议的开会人缺席计时（重新入会或会议结束时调用）。
-func (s *MeetingService) ClearHostAbsent(meetingId int64) {
-	s.hostAbsentMu.Lock()
-	delete(s.hostAbsentSince, meetingId)
-	s.hostAbsentMu.Unlock()
-}
-
-// AutoEndIfHostAbsent 巡检所有进行中的会议：判断开会人当前是否在会中，
-// 若开会人已退出超过 grace（默认 5 分钟），自动结束会议并标记为 abnormal_exit，避免会议室持续被占用。
-func (s *MeetingService) AutoEndIfHostAbsent(ctx context.Context, registry *session.Registry, grace time.Duration) int {
-	if registry == nil || grace <= 0 {
+// AutoEndIfEmpty 清理持续空闲的本地会议。共享会场的空房计时由媒体服务负责，
+// 其他入口的参会者可能没有本地会话，终态由 ReconcileStaleRunning 回写。
+func (s *MeetingService) AutoEndIfEmpty(ctx context.Context, registry *session.Registry, grace time.Duration) int {
+	if registry == nil || grace <= 0 || thirdparty.OceanFederation() || (s.adapter != nil && s.adapter.IsSinosatV1(ctx)) {
 		return 0
 	}
 	var running []*entity.MeetingAppointment
@@ -633,7 +617,7 @@ func (s *MeetingService) AutoEndIfHostAbsent(ctx context.Context, registry *sess
 		Where(do.MeetingAppointment{Status: consts.MeetingStatusRunning}).
 		Limit(200).
 		Scan(&running); err != nil {
-		glog.Warningf(ctx, "扫描进行中会议（开会人离会超时检测）失败: %v", err)
+		glog.Warningf(ctx, "扫描进行中会议（空房超时检测）失败: %v", err)
 		return 0
 	}
 
@@ -643,51 +627,51 @@ func (s *MeetingService) AutoEndIfHostAbsent(ctx context.Context, registry *sess
 
 	for _, m := range running {
 		activeIds[m.Id] = struct{}{}
-		// 判断开会人当前是否在会中（有活跃会话即视为在会）
-		if _, inMeeting := registry.Session(m.Id, m.CreatorId); inMeeting {
-			s.ClearHostAbsent(m.Id)
+		if len(registry.SessionsSnapshot(m.Id)) > 0 {
+			s.clearEmptySince(m.Id)
 			continue
 		}
 
-		s.hostAbsentMu.Lock()
-		if s.hostAbsentSince == nil {
-			s.hostAbsentSince = make(map[int64]time.Time)
+		s.emptyMu.Lock()
+		if s.emptySince == nil {
+			s.emptySince = make(map[int64]time.Time)
 		}
-		since, recorded := s.hostAbsentSince[m.Id]
+		since, recorded := s.emptySince[m.Id]
 		if !recorded {
 			since = now
-			s.hostAbsentSince[m.Id] = since
+			s.emptySince[m.Id] = since
 		}
-		s.hostAbsentMu.Unlock()
+		s.emptyMu.Unlock()
 
 		if now.Sub(since) < grace {
 			continue
 		}
 
-		// 开会人退出已满 5 分钟：通知三方停会并落库为异常退出（abnormal_exit）
+		// 空房宽限期已过，待媒体服务确认停会后回写。
 		stoppedAt := int64(0)
 		if reason := s.callManagement(ctx, m.CreatorId, m, "stop"); reason == "" {
 			stoppedAt = time.Now().Unix()
 		} else if !platformAlreadyStopped(reason) {
-			glog.Warningf(ctx, "自动结束超时会议 %d 调用三方停会未确认（仍将落库终态）: %s", m.Id, reason)
+			glog.Warningf(ctx, "自动结束超时会议 %d 调用三方停会未确认: %s", m.Id, reason)
+			continue
 		}
 		if err := s.writeStatus(ctx, m.Id, consts.MeetingStatusEnded, consts.MeetingEndReasonAbnormalExit, stoppedAt); err != nil {
 			glog.Warningf(ctx, "自动结束超时会议 %d 回写终态失败: %v", m.Id, err)
 			continue
 		}
-		s.ClearHostAbsent(m.Id)
+		s.clearEmptySince(m.Id)
 		ended++
-		glog.Infof(ctx, "会议 %d（%s）开会人已退出超过 %s，已自动结束（abnormal_exit）", m.Id, m.ThirdPartyMeetingNumber, grace)
+		glog.Infof(ctx, "会议 %d（%s）持续空闲超过 %s，已自动结束（abnormal_exit）", m.Id, m.ThirdPartyMeetingNumber, grace)
 	}
 
 	// 清理已非 running 状态的旧计时项
-	s.hostAbsentMu.Lock()
-	for id := range s.hostAbsentSince {
+	s.emptyMu.Lock()
+	for id := range s.emptySince {
 		if _, ok := activeIds[id]; !ok {
-			delete(s.hostAbsentSince, id)
+			delete(s.emptySince, id)
 		}
 	}
-	s.hostAbsentMu.Unlock()
+	s.emptyMu.Unlock()
 	return ended
 }
 
@@ -728,7 +712,7 @@ func (s *MeetingService) SyncUpstreamStatus(ctx context.Context, id int64, upstr
 	}
 	if m.Status == consts.MeetingStatusRunning || m.Status == consts.MeetingStatusStarting ||
 		(m.Status == consts.MeetingStatusScheduled && status == consts.MeetingStatusEnded && stoppedAt > 0) {
-		s.ClearHostAbsent(id)
+		s.clearEmptySince(id)
 		if err := s.writeStatus(ctx, id, status, reason, stoppedAt); err != nil {
 			return err
 		}

@@ -62,17 +62,13 @@ var Main = gcmd.Command{
 		settingsSvc := service.NewSettingsService()
 		dictSvc := service.NewDictService()
 
-		// 僵尸会议核对：三方会在预约时长耗尽后自行结束会议，而终态回写原先只在有人留在会中
-		// 拉状态时才发生 —— 没人挂着的那批会就永远显示"进行中"。启动补一次，之后每分钟一次。
-		// 同时巡检开会人已退出超过 5 分钟的进行中会议，自动结束并标记为异常退出（abnormal_exit）。
+		// 核对媒体服务的实际结束状态，并清理由本服务计时的空房。
 		reconcileStale := func(ctx context.Context) {
 			if n := meetingSvc.ReconcileStaleRunning(ctx); n > 0 {
 				glog.Infof(ctx, "核对并回写 %d 场已结束会议", n)
 			}
-			// 云端 / Ocean 同样要清：否则主持人提前进会后离开，预约单一直挂 running，
-			// 同账号会被「已有进行中会议」挡住开不了别的会。
-			if n := meetingSvc.AutoEndIfHostAbsent(ctx, registry, 5*time.Minute); n > 0 {
-				glog.Infof(ctx, "开会人退出超 5 分钟，自动结束 %d 场会议", n)
+			if n := meetingSvc.AutoEndIfEmpty(ctx, registry, 5*time.Minute); n > 0 {
+				glog.Infof(ctx, "空房超过 5 分钟，自动结束 %d 场会议", n)
 			}
 		}
 		if err := migrations.UpgradeMeetingSchema(ctx, g.DB()); err != nil {
