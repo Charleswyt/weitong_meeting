@@ -14,7 +14,9 @@ export type LaunchKind = 'quick' | 'share' | 'voice'
  */
 export async function guardSingleActiveMeeting(router: Router): Promise<boolean> {
   const store = useMeetingStore()
-  if (!store.inMeeting || !store.meetingId) return true
+  if (!store.inMeeting) return true
+  await store.validateRestored()
+  if (!store.inMeeting) return true
   try {
     await ElMessageBox.confirm(
       `您当前正在会议「${store.title || store.meetingNo || '进行中会议'}」中，同一时间只能参与一场会议。是否返回当前会议？`,

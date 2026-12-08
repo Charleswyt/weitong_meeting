@@ -56,7 +56,7 @@ var Main = gcmd.Command{
 		meetingSvc := service.NewMeetingService(adapter).
 			WithThirdPartyToken(authSvc.GetThirdPartyToken).
 			WithTokenRefresher(authSvc.RefreshThirdPartyToken).
-			WithRoomKey(registry.RoomKey)
+			WithRegistry(registry)
 		recordingSvc := service.NewRecordingService(adapter)
 		chatSvc := service.NewChatService(adapter)
 		settingsSvc := service.NewSettingsService()

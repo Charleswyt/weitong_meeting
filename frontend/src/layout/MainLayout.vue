@@ -273,7 +273,7 @@
         }}</span>
       </div>
       <div class="content-scroll">
-        <router-view />
+        <router-view :key="route.path.startsWith('/meeting/') ? route.path : undefined" />
       </div>
     </main>
 

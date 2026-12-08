@@ -335,7 +335,7 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
   startTime: string; startedAt: string   // startedAt **不是 `string|null`**：未开始给空串 `""`（代码 `StartedAt string`，无指针无 omitempty）
   durationMinutes: number
   status: string                // 字典 meeting_status
-  managed: boolean              // false=只在三方存在的会（手机/板卡发起）：不可改/取消/提前开始，前端据此隐藏按钮
+  managed: boolean              // false=只在三方存在的会（手机/板卡发起）：不可改/取消/手动开始，前端据此隐藏按钮
   localStatus: string           // 字典 local_sync_status（本系统与上游的同步态，前端仅用于"同步失败"提示）
   cloudRecord: boolean
   muteOnJoin: boolean           // 预约时设定的入会初始态，会中只读（上游无改约接口）
@@ -364,6 +364,8 @@ GET /api/v1/<resource>/list?pageNum=1&pageSize=10&orderByColumn=startTime&isAsc=
 「会议不存在或尚未开始」—— 看不出来是没同步，只像是系统坏了。所以：`MEETING_NUMBER` 列停止生成、
 只留读老数据；展示与解析一律用 `THIRD_PARTY_MEETING_NUMBER`；`meetingNo` 为空即代表"这场会还没同步"，
 前端在这一栏显示「尚未同步」，入会会被明确拦下（文案「这场会还没准备好，暂时无法入会」，前后端同一句）。
+
+预约开始前 15 分钟开放入会和等候室。更早访问时，预检返回预约时间，入会和手动开始都会拒绝。准备期间离开后保留预约，可以用同一账号另开会议。主持人到达预约时间后可以手动开始。
 
 **MeetingStateVo**：
 ```ts

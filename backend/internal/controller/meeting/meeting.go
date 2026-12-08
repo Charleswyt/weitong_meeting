@@ -501,6 +501,10 @@ func (c *Controller) Join(r *ghttp.Request) {
 		return
 	}
 
+	if err := service.CheckJoinNotTooEarly(local, gtime.Now().Time); err != nil {
+		response.FailSystem(r, "校验入会时间", err)
+		return
+	}
 	displayName := req.DisplayName
 	if displayName == "" {
 		displayName = user.DisplayName
@@ -568,17 +572,6 @@ func (c *Controller) Join(r *ghttp.Request) {
 		}
 		response.Fail(r, "当前账户已经过期")
 		return
-	}
-	// 预约/面试/课堂：未到可入会窗口一律拒绝，避免未开始就占成 running、挡住同账号开别的会。
-	if local != nil {
-		if err := service.CheckJoinNotTooEarly(local, gtime.Now().Time); err != nil {
-			if msg := errs.BizMessage(err); msg != "" {
-				response.Fail(r, msg)
-				return
-			}
-			response.Fail(r, "会议尚未开始，请稍后再进入")
-			return
-		}
 	}
 	endpointType, deviceID := service.JoinEndpoint(r.Context())
 	if edge != "" {
@@ -691,6 +684,7 @@ func (c *Controller) Leave(r *ghttp.Request) {
 		return
 	}
 	userId := service.GetUserIdFromCtx(r.Context())
+	websocket.DefaultHub.ClearLobbyUser(req.MeetingId, userId)
 	sess, ok := c.registry.Session(req.MeetingId, userId)
 	if !ok {
 		// 服务端已经没有这个端的会话（会话被闲置回收、后端重启、上游判死后被剔除）：

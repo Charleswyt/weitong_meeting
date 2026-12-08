@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cloud-conference-backend/internal/session"
 	"context"
 	"fmt"
 	"sort"
@@ -165,8 +166,8 @@ func (it ScheduleItem) CreatedAt() int64 {
 	return it.StartAt()
 }
 
-func (s *MeetingService) WithRoomKey(f func(localId int64, externalNo string) int64) *MeetingService {
-	s.roomKey = f
+func (s *MeetingService) WithRegistry(registry *session.Registry) *MeetingService {
+	s.registry = registry
 	return s
 }
 
@@ -280,8 +281,8 @@ func idOf(local *entity.MeetingAppointment) int64 {
 }
 
 func (s *MeetingService) roomKeyOf(localId int64, externalNo string) int64 {
-	if s.roomKey != nil {
-		return s.roomKey(localId, externalNo)
+	if s.registry != nil {
+		return s.registry.RoomKey(localId, externalNo)
 	}
 	return localId
 }

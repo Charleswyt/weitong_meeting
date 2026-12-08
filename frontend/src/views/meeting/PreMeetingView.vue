@@ -21,7 +21,7 @@
           </button>
         </div>
       </form>
-      <button v-else-if="waitingForHost" class="gate-btn" @click="cancelWait = true">取消等待</button>
+      <button v-else-if="waitingForHost" class="gate-btn" @click="goBack">取消等待</button>
       <button v-else-if="failed" class="gate-btn gate-btn-quiet" @click="goBack">返回</button>
     </div>
   </div>
@@ -29,7 +29,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getMeetingDetail, quickStartMeeting, precheckMeeting, type JoinResult, type MeetingVo } from '@/api/meeting'
 import { useMediaSettings } from '@/composables/useMediaSettings'
@@ -148,27 +148,41 @@ onMounted(async () => {
   await handleJoin()
 })
 
-onUnmounted(() => {
-  disposed = true
-  cancelWait.value = true
+onBeforeRouteLeave(disposeAdmission)
+onBeforeRouteUpdate((to, from) => {
+  if (to.path !== from.path) disposeAdmission()
 })
+onUnmounted(disposeAdmission)
 
 function fail(text: string, toast = true) {
+  if (disposed) return
+  waitingForHost.value = false
+  needPassword.value = false
   failed.value = true
   failText.value = text
   if (toast) ElMessage.error(text)
 }
 
 function goBack() {
-  if (window.history.length > 1) router.back()
-  else router.replace('/')
+  disposeAdmission()
+  const previous = router.options.history.state.back
+  const safe = typeof previous === 'string' && /^\/(?:all-meetings|meetings|classroom(?:\/\d+)?)?$/.test(previous)
+  void router.replace(safe ? previous : '/')
 }
 
 const HOST_WAIT_RETRY_MS = 3000
 const HOST_WAIT_LIMIT_MS = 10 * 60 * 1000
 const waitingForHost = ref(false)
-const cancelWait = ref(false)
+const admission = new AbortController()
 let disposed = false
+let waitingRoomId = 0
+
+function disposeAdmission() {
+  if (disposed) return
+  disposed = true
+  admission.abort()
+  if (waitingRoomId) void meetingStore.cancelWaiting(waitingRoomId)
+}
 
 function sleep(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -177,10 +191,10 @@ function sleep(ms: number) {
 async function waitOrCancel(ms: number): Promise<boolean> {
   const end = Date.now() + ms
   while (Date.now() < end) {
-    if (cancelWait.value) return true
+    if (disposed) return true
     await sleep(Math.max(0, Math.min(200, end - Date.now())))
   }
-  return cancelWait.value
+  return disposed
 }
 
 async function submitPassword() {
@@ -195,7 +209,7 @@ async function submitPassword() {
 }
 
 async function handleJoin(password?: string) {
-  cancelWait.value = false
+  if (disposed) return
   try {
     if (isQuick.value && !meeting.value) {
       let cloudRecord = true
@@ -215,21 +229,23 @@ async function handleJoin(password?: string) {
     let joined: JoinResult | null = null
     const deadline = Date.now() + HOST_WAIT_LIMIT_MS
     while (!joined) {
-      const res = await meetingStore.enter(meeting.value.meetingNo, joinName.value, true, password)
+      const res = await meetingStore.enter(meeting.value.meetingNo, joinName.value, true, password, admission.signal)
+      if (disposed) return
       if (!res.waiting) {
+        waitingRoomId = 0
         joined = res
         break
       }
+      waitingRoomId = res.meetingId
       needPassword.value = false
       waitingForHost.value = true
       if (Date.now() + HOST_WAIT_RETRY_MS > deadline) {
+        void meetingStore.cancelWaiting(waitingRoomId)
+        waitingRoomId = 0
         fail('等候室等待超时，请稍后再试或联系主持人')
         return
       }
-      if (await waitOrCancel(HOST_WAIT_RETRY_MS)) {
-        if (!disposed) goBack()
-        return
-      }
+      if (await waitOrCancel(HOST_WAIT_RETRY_MS)) return
     }
     if (disposed || !joined) return
     needPassword.value = false
@@ -242,6 +258,7 @@ async function handleJoin(password?: string) {
     }
     router.replace(`/meeting/${joined.meetingId}?name=${encodeURIComponent(joinName.value)}`)
   } catch (e: any) {
+    if (disposed) return
     const msg = String(e?.message || '')
     if (msg.includes('密码') || msg.includes('口令')) {
       needPassword.value = true

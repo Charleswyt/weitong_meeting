@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
@@ -32,9 +31,7 @@ type MeetingService struct {
 	// refreshThirdPartyToken 丢掉缓存里的三方令牌并重登（同样由 cmd 注入 AuthService.RefreshThirdPartyToken）：
 	// 三方把会话作废后要能换一个再试一次，见 token_retry.go。
 	refreshThirdPartyToken func(ctx context.Context, userId int64) (string, error)
-	// roomKey 由 cmd 注入 session.Registry.RoomKey：日程里的会不一定有预约单，
-	// 前端要拿一个能访问 /meetings/{id}/... 的键，本库主键不够用。
-	roomKey func(localId int64, externalNo string) int64
+	registry               *session.Registry
 
 	// emptySince 记录本服务首次观察到房间内没有参会者的时刻。
 	emptyMu    sync.Mutex
@@ -150,16 +147,15 @@ func (s *MeetingService) checkNoActiveMeeting(ctx context.Context, userId, exclu
 	if excludeId > 0 {
 		m = m.WhereNot(cols.Id, excludeId)
 	}
-	var active entity.MeetingAppointment
-	err := m.Limit(1).Scan(&active)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
+	var active []*entity.MeetingAppointment
+	if err := m.Scan(&active); err != nil {
 		return fmt.Errorf("检查进行中会议失败: %w", err)
 	}
-	if active.Id > 0 {
-		return errs.Bizf("您当前已有正在进行的会议「%s」，请先结束或返回该会议", active.Title)
+	for _, meeting := range active {
+		if s.revertEmptyReservation(ctx, meeting) {
+			continue
+		}
+		return errs.Bizf("您当前已有正在进行的会议「%s」，请先结束或返回该会议", meeting.Title)
 	}
 	return nil
 }
@@ -406,6 +402,13 @@ func (s *MeetingService) Start(ctx context.Context, id, userId int64, account st
 	if !CanManage(m, userId, account) {
 		return "", errs.Bizf("只有会议主持人可以开始这场会议")
 	}
+	now := time.Now()
+	if err := CheckJoinNotTooEarly(m, now); err != nil {
+		return "", err
+	}
+	if futureReservation(m, now) {
+		return "", errs.Bizf("会议将于 %s 正式开始，您现在可以提前入会准备", m.StartTime.Format("Y-m-d H:i"))
+	}
 	if err := s.checkNoActiveMeeting(ctx, userId, id); err != nil {
 		return "", err
 	}
@@ -425,11 +428,7 @@ const interviewEarlyJoinMinutes = 15
 // CheckJoinNotTooEarly 拒绝「离开始时间还太早」的入会。
 // 要求：未到点只告知时间，不要进会；即便误入，离开也必须干净，且不影响开/加其他会。
 func CheckJoinNotTooEarly(m *entity.MeetingAppointment, now time.Time) error {
-	if m == nil || m.StartTime == nil {
-		return nil
-	}
-	kind := NormalizeLaunchKind(m.LaunchKind, m.Status == consts.MeetingStatusScheduled)
-	if kind != "interview" && kind != "scheduled" && kind != "class" {
+	if !futureReservation(m, now) {
 		return nil
 	}
 	openAt := m.StartTime.Time.Add(-time.Duration(interviewEarlyJoinMinutes) * time.Minute)
@@ -443,6 +442,18 @@ func CheckJoinNotTooEarly(m *entity.MeetingAppointment, now time.Time) error {
 		)
 	}
 	return nil
+}
+
+func futureReservation(m *entity.MeetingAppointment, now time.Time) bool {
+	if m == nil || m.StartTime == nil || !now.Before(m.StartTime.Time) {
+		return false
+	}
+	// 旧预约可能没有 LAUNCH_KIND；快速会议的 START_TIME 就是创建时刻。
+	switch strings.ToLower(strings.TrimSpace(m.LaunchKind)) {
+	case "", "scheduled", "interview", "class":
+		return true
+	}
+	return false
 }
 
 // ShouldMarkRunningOnJoin 是否在这次入会时把预约单推进为 running。
@@ -474,16 +485,43 @@ func (s *MeetingService) RevertPrematureRunning(ctx context.Context, id int64) b
 		return false
 	}
 	m, err := s.GetDetail(ctx, id)
-	if err != nil || m == nil || m.Status != consts.MeetingStatusRunning {
+	return err == nil && s.revertEmptyReservation(ctx, m)
+}
+
+func (s *MeetingService) revertEmptyReservation(ctx context.Context, m *entity.MeetingAppointment) bool {
+	if !futureReservation(m, time.Now()) || m.Status != consts.MeetingStatusRunning {
 		return false
 	}
-	if m.StartTime == nil || !time.Now().Before(m.StartTime.Time) {
+	if s.registry != nil && len(s.registry.SessionsSnapshot(m.Id)) > 0 {
 		return false
 	}
-	if err := s.setStatus(ctx, id, consts.MeetingStatusScheduled); err != nil {
-		glog.Warningf(ctx, "会议室已空，回退会议 %d 为 scheduled 失败: %v", id, err)
+	if s.adapter == nil || s.thirdPartyToken == nil || m.ThirdPartyMeetingId == "" || m.ThirdPartyMeetingNumber == "" {
 		return false
 	}
+	token, err := s.thirdPartyToken(ctx, m.CreatorId)
+	if err != nil || !s.adapter.ConfirmEmptyRoom(ctx, token, m.ThirdPartyMeetingNumber, m.ThirdPartyMeetingId) {
+		return false
+	}
+	if s.registry != nil && len(s.registry.SessionsSnapshot(m.Id)) > 0 {
+		return false
+	}
+	// 只纠正本地预约，实际会场的生命周期仍由媒体服务负责。
+	id := m.Id
+	result, err := dao.MeetingAppointment.Ctx(ctx).
+		Where(do.MeetingAppointment{Id: id, Status: consts.MeetingStatusRunning}).
+		Where("START_TIME > ?", gtime.Now()).
+		Where("THIRD_PARTY_MEETING_ID = ?", m.ThirdPartyMeetingId).
+		Data(do.MeetingAppointment{Status: consts.MeetingStatusScheduled}).Update()
+	if err != nil {
+		glog.Warningf(ctx, "恢复未来预约 %d 失败: %v", id, err)
+		return false
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		// 另一请求可能刚刚完成同一修复。
+		latest, err := s.GetDetail(ctx, id)
+		return err == nil && latest != nil && latest.Status == consts.MeetingStatusScheduled
+	}
+	clearScheduleCache()
 	s.clearEmptySince(id)
 	glog.Infof(ctx, "会议室已空且未到开始时间，会议 %d 已从 running 回退为 scheduled", id)
 	return true
@@ -612,14 +650,16 @@ func (s *MeetingService) clearEmptySince(meetingId int64) {
 // AutoEndIfEmpty 清理持续空闲的本地会议。共享会场的空房计时由媒体服务负责，
 // 其他入口的参会者可能没有本地会话，终态由 ReconcileStaleRunning 回写。
 func (s *MeetingService) AutoEndIfEmpty(ctx context.Context, registry *session.Registry, grace time.Duration) int {
-	if registry == nil || grace <= 0 || thirdparty.OceanFederation() || (s.adapter != nil && s.adapter.IsSinosatV1(ctx)) {
+	if registry == nil || grace <= 0 {
 		return 0
 	}
+	shared := thirdparty.OceanFederation() || (s.adapter != nil && s.adapter.IsSinosatV1(ctx))
+	query := dao.MeetingAppointment.Ctx(ctx).Where(do.MeetingAppointment{Status: consts.MeetingStatusRunning})
+	if shared {
+		query = query.Where("START_TIME > ?", gtime.Now())
+	}
 	var running []*entity.MeetingAppointment
-	if err := dao.MeetingAppointment.Ctx(ctx).
-		Where(do.MeetingAppointment{Status: consts.MeetingStatusRunning}).
-		Limit(200).
-		Scan(&running); err != nil {
+	if err := query.Limit(200).Scan(&running); err != nil {
 		glog.Warningf(ctx, "扫描进行中会议（空房超时检测）失败: %v", err)
 		return 0
 	}
@@ -636,8 +676,11 @@ func (s *MeetingService) AutoEndIfEmpty(ctx context.Context, registry *session.R
 		}
 
 		// 未到开始时间却被误标 running：空房时拨回 scheduled，绝不能结束预约。
-		if s.RevertPrematureRunning(ctx, m.Id) {
-			s.clearEmptySince(m.Id)
+		if futureReservation(m, now) {
+			s.revertEmptyReservation(ctx, m)
+			continue
+		}
+		if shared {
 			continue
 		}
 

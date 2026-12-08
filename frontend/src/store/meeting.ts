@@ -61,12 +61,32 @@ export const useMeetingStore = defineStore('meeting', () => {
     sessionStorage.setItem('meetingTitle', title.value)
   }
 
-  async function join(no: string, displayName?: string, recordingConsent = true, password?: string): Promise<JoinResult> {
+  // 按入会、离会的发起顺序请求后端，防止旧页面迟到的离会清掉同一个人的新会话。
+  let pending = Promise.resolve()
+  function inOrder<T>(operation: () => Promise<T>): Promise<T> {
+    const result = pending.then(operation)
+    pending = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  function join(no: string, displayName?: string, recordingConsent = true, password?: string, signal?: AbortSignal): Promise<JoinResult> {
+    return inOrder(() => joinAndConfirm(no, displayName, recordingConsent, password, signal))
+  }
+
+  async function joinAndConfirm(no: string, displayName: string | undefined, recordingConsent: boolean, password: string | undefined, signal?: AbortSignal): Promise<JoinResult> {
+    if (signal?.aborted) throw new DOMException('已退出入会页面', 'AbortError')
     const res = await apiJoin({ meetingNo: no, displayName, password, recordingConsent })
     const data = res.data!
-    // 主持人不在场且该会允许等待：后端只把本端排队，没有真正入会。
-    // 不写会话态、不换票，把 waiting 原样交给调用方展示等待态并重试。
-    if (data.waiting) return data
+    let ticket
+    try {
+      if (signal?.aborted) throw new DOMException('已退出入会页面', 'AbortError')
+      if (data.waiting) return data
+      ticket = (await issueWsTicket(data.meetingId)).data!
+      if (signal?.aborted) throw new DOMException('已退出入会页面', 'AbortError')
+    } catch (error) {
+      await releaseRoom(data.meetingId)
+      throw error
+    }
     // 新会议 = 新会话，UI 偏好从默认值起算，不带上一场的布局/编码过来
     uiLayout.value = 'right'
     uiDock.value = 'none'
@@ -88,22 +108,24 @@ export const useMeetingStore = defineStore('meeting', () => {
       initialMedia.value = { ...initialMedia.value, cameraOff: true }
     }
     persist()
-    await refreshTicket()
+    wsTicket.value = ticket.ticket
+    wsTicketExpiresIn.value = ticket.expiresInSeconds
     return data
   }
 
   async function refreshTicket() {
     if (!meetingId.value) return
-    const res = await issueWsTicket(meetingId.value)
+    const id = meetingId.value
+    const pid = participantId.value
+    const res = await issueWsTicket(id)
+    if (meetingId.value !== id || participantId.value !== pid) return
     wsTicket.value = res.data!.ticket
     wsTicketExpiresIn.value = res.data!.expiresInSeconds
   }
 
   // enter 是"加入并进入会议页"的唯一入口：三方令牌留在服务端，前端只带会议 id 跳转。
   // 返回完整结果而非 id —— waiting 时没有可跳转的会议。
-  async function enter(no: string, displayName?: string, recordingConsent = true, password?: string): Promise<JoinResult> {
-    return join(no, displayName, recordingConsent, password)
-  }
+  const enter = join
 
   function applyState(s: MeetingStateVo) {
     state.value = s
@@ -181,26 +203,35 @@ export const useMeetingStore = defineStore('meeting', () => {
   // 这个 id 已经作废。不校验就会出现"菜单还挂着已入会，点进去却进不去"。
   async function validateRestored() {
     if (!meetingId.value) return
+    const id = meetingId.value
+    const pid = participantId.value
+    const current = () => meetingId.value === id && participantId.value === pid
     try {
-      const res = await getMeetingState(meetingId.value, true)
-      applyState(res.data!)
+      const res = await getMeetingState(id, true)
+      if (current()) applyState(res.data!)
     } catch (e) {
-      if (e instanceof ApiError && e.reason === 'not_in_meeting') clear()
+      if (current() && e instanceof ApiError && e.reason === 'not_in_meeting') clear()
     }
   }
 
-  async function leave() {
-    if (!meetingId.value) return
-    const id = meetingId.value
-    // 先通知后端再清本地：clear() 会触发拆流与路由跳转，原先先 clear 让在途的
-    // leave 请求撞在无会话的后端上，正是"入会后立即离会报错"的根因。
-    // silent=true 且后端此刻最多回 not_in_meeting（拦截器已不弹）——失败也不阻断收尾。
+  async function releaseRoom(id: number) {
     try {
       await apiLeave(id, true)
     } catch (e) {
-      console.warn('[meeting] 离会请求未成功（本地照常收尾）', e)
+      console.warn('[meeting] 离会请求未成功', e)
     }
+  }
+
+  function cancelWaiting(id: number) {
+    return inOrder(() => releaseRoom(id))
+  }
+
+  function leave() {
+    const id = meetingId.value
+    if (!id) return Promise.resolve()
+    const released = inOrder(() => releaseRoom(id))
     clear()
+    return released
   }
 
   return {
@@ -228,6 +259,7 @@ export const useMeetingStore = defineStore('meeting', () => {
     uiDock,
     join,
     enter,
+    cancelWaiting,
     leave,
     clear,
     applyState,

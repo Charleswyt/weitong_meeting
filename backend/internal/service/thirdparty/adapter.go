@@ -654,12 +654,37 @@ func (a *Adapter) GetMeetingByNumber(ctx context.Context, bearerToken, meetingNu
 		return nil, err
 	}
 	var raw struct {
-		Meeting MeetingInfo `json:"meeting"`
+		Meeting struct {
+			MeetingInfo
+			Count *int `json:"participantCount"`
+		}
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("unmarshal meeting: %w", err)
 	}
-	return &raw.Meeting, nil
+	info := raw.Meeting.MeetingInfo
+	if count := raw.Meeting.Count; count != nil {
+		info.ParticipantCount = *count
+		info.occupancyKnown = true
+	}
+	return &info, nil
+}
+
+// ConfirmEmptyRoom 核对预约绑定的媒体会场。预检看不到人数或媒体服务不可达时保留原状态。
+func (a *Adapter) ConfirmEmptyRoom(ctx context.Context, token, number, id string) bool {
+	room, err := a.GetMeetingByNumber(ctx, token, number)
+	if err != nil || room == nil || room.MeetingId != id || room.MeetingNumber != number {
+		return false
+	}
+	switch room.Status {
+	case "scheduled", "starting", "running":
+	default:
+		return false
+	}
+	if room.occupancyKnown {
+		return room.ParticipantCount == 0
+	}
+	return a.IsSinosatV1(ctx) && sinosatRoomEmpty(ctx, number)
 }
 
 func (a *Adapter) GetMeetingState(ctx context.Context, participantToken, meetingNumber string) (*MeetingResponse, error) {

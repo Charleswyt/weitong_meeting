@@ -6227,7 +6227,7 @@
                 "join"
               ]
             },
-            "description": "使用另一个账号及独立环境变量可验证真实接收。 meetingNo 填邀请中的实际会议号，可以来自中卫通、Ocean 或接入相同云服务的海星。网页接受 6 至 12 位数字，可粘贴带空格或短横线的号码。保存响应中的 meetingId 作为后续网页请求的 id。",
+            "description": "预约开始前 15 分钟开放入会和等候室。使用另一个账号及独立环境变量可验证真实接收。 meetingNo 填邀请中的实际会议号，可以来自中卫通、Ocean 或接入相同云服务的海星。网页接受 6 至 12 位数字，可粘贴带空格或短横线的号码。保存响应中的 meetingId 作为后续网页请求的 id。",
             "header": [
               {
                 "key": "Authorization",
@@ -6885,7 +6885,7 @@
                 "precheck"
               ]
             },
-            "description": "requiresPassword 表示当前账号入会是否需要密码。 可输入 Ocean 或海星创建的会议号。",
+            "description": "距预约开始超过 15 分钟时，joinable 为 false，message 给出预约时间。requiresPassword 表示当前账号入会是否需要密码。 可输入 Ocean 或海星创建的会议号。",
             "header": [
               {
                 "key": "Authorization",

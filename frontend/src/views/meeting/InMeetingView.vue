@@ -2059,6 +2059,7 @@ async function leaveHeadset(next: "loudspeaker" | "earpiece") {
 let micSwitchVersion = 0;
 let micSwitchQueue = Promise.resolve();
 let mediaStopped = false;
+const admission = new AbortController();
 
 function switchMicTo(deviceId: string) {
   const version = ++micSwitchVersion;
@@ -3210,7 +3211,11 @@ async function toggleFullscreen() {
   }
 }
 
-async function loadInitial() {
+function currentMeeting() {
+  return !mediaStopped && meetingStore.meetingId === meetingId;
+}
+
+async function loadInitial(allowRejoin = true): Promise<void> {
   if (!meetingId) {
     stageNotice.value = "尚未加入会议，请先从首页进入";
     return;
@@ -3219,6 +3224,7 @@ async function loadInitial() {
   void media.loadPreferences();
   try {
     const res = await getMeetingState(meetingId);
+    if (!currentMeeting()) return;
     stageNotice.value = "";
     meetingStore.applyState(res.data!);
     ws.participants.value = res.data!.participants;
@@ -3232,6 +3238,7 @@ async function loadInitial() {
         /* 聊天历史加载失败不阻断入会 */
       });
   } catch (e: any) {
+    if (!currentMeeting()) return;
     // 只把后端给的可读 msg 摆上台面；链路级原文（Failed to fetch / Network Error）不进用户视野。
     const msg =
       e instanceof ApiError && e.reason === "not_in_meeting"
@@ -3244,33 +3251,34 @@ async function loadInitial() {
     // 服务端已经没有这个会话了（后端重启、令牌过期、被闲置回收）。先尝试自愈：
     // 拿会议号重新 join 一次（后端重启后三方会议还在，重新入会即可恢复），
     // 恢复不了才清会议态，避免页面卡在"连接中断"却没有任何出路。
-    let no = sessionStorage.getItem("meetingNo") || "";
-    if (!no) {
-      const detail = await getMeetingDetail(meetingId).catch(() => null);
-      no = detail?.data?.meetingNo || "";
-    }
-    if (no) {
-      try {
-        await meetingStore.join(no);
-        if (meetingStore.meetingId === meetingId) return loadInitial();
-      } catch {
-        /* 重入失败按下面的清理路径走 */
+    if (allowRejoin) {
+      let no = meetingStore.meetingNo;
+      if (!no) {
+        const detail = await getMeetingDetail(meetingId).catch(() => null);
+        no = detail?.data?.meetingNo || "";
+      }
+      if (no && currentMeeting()) {
+        try {
+          const joined = await meetingStore.join(no, undefined, true, undefined, admission.signal);
+          if (currentMeeting() && !joined.waiting && joined.participantId) return loadInitial(false);
+        } catch {
+          // 区分页面已经退出与一次恢复失败。
+        }
       }
     }
-    // 自愈没成就说明这场会真不在了：清态 + 回未入会页。
-    // 停在会中页只剩一句报错，用户既退不出去也进不去别的会。
-    if (meetingStore.inMeeting) meetingStore.clear();
-    void router.replace("/meeting-empty");
+    if (currentMeeting()) void meetingStore.leave();
     return;
   }
-  if (!assistant.value || !(await assistant.value.admit())) return;
+  if (!currentMeeting() || !assistant.value || !(await assistant.value.admit()) || !currentMeeting()) return;
   admitted.value = true;
   // WebSocket 建连与本地音视频采集/推流并行执行，缩短首帧出画时间
   await Promise.all([ws.connect(meetingId), attachSelfMedia()]);
   // 不从 meetingStore.self 回读按钮状态：buildState 的 cameraOn/micOn/sharing 基于三方
   // 实际发布（realMedia），而 attachSelfMedia 刚把正确意图推给后端，三方发布还没就绪——
   // 回读只会拿到旧值覆盖本地正确值（"按钮和实际不符"的根因）。本地才是真源。
+  if (!currentMeeting()) return;
   await applyLaunchIntentOnce();
+  if (!currentMeeting()) return;
   startTicker();
   void probeNet();
   netTimer = window.setInterval(probeNet, 15000);
@@ -5245,7 +5253,6 @@ async function leave() {
     console.warn("[meeting] 离开会议失败", e);
     ElMessage.error("离开会议没有成功，请重试或刷新页面");
   }
-  router.push("/meeting-empty");
 }
 
 async function endAll() {
@@ -5273,6 +5280,7 @@ async function endAll() {
 
 function stopTicker() {
   mediaStopped = true;
+  admission.abort();
   ++micSwitchVersion;
   if (rateTimer !== null) clearInterval(rateTimer);
   rateTimer = null;

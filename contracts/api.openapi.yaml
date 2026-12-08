@@ -2013,6 +2013,7 @@ paths:
     post:
       operationId: precheckMeeting
       summary: 入会前预检（会议号或会议 id）
+      description: 距预约开始超过 15 分钟时返回 joinable=false 和实际开始时间。
       x-source: backend/internal/cmd/cmd.go:126 + controller/meeting/meeting.go:320,342,351,354
       requestBody:
         required: true
@@ -2040,6 +2041,7 @@ paths:
       operationId: joinMeeting
       summary: 入会（等候室门禁在这一条里兑现）
       description: >-
+        预约会在开始前 15 分钟开放入会和等候室。时间未到时直接返回预约时间。
         两条返回分支共用一个形状：`waiting=true` 表示这场会开了 allowWaiting 且当前用户尚未被主持人放行，
         后端**没有真的加入三方**（HTTP 200，不是错误），前端停在等候页每 3 秒重试本接口。
         〔第 10 项〕门禁靠的就是"先不放进三方"这一步；主持人通过 `POST /meetings/{id}/lobby/{admit|reject}` 逐个放行或拒绝。
@@ -2073,7 +2075,7 @@ paths:
       operationId: leaveMeeting
       summary: 离会（幂等）
       description: >-
-        成功**无 data 键**，msg="已离开会议"。服务端已无本端会话也算完成。
+        成功**无 data 键**，msg="已离开会议"。服务端已无本端会话也算完成。在等候室调用时撤回当前用户的等候请求。
         离会之后仍在途的收尾请求（media-state / 停发布 / focus / chat）一律带 reason=not_in_meeting，
         前端据此静默收尾、不弹报错（第 1 项）。
       x-source: backend/internal/cmd/cmd.go:127 + controller/meeting/meeting.go:476,489,508
@@ -2132,8 +2134,9 @@ paths:
   /meetings/{id}/start:
     post:
       operationId: startMeeting
-      summary: 提前开始一场已预约的会
+      summary: 在预约时间到达后正式开始会议
       description: >-
+        开始前 15 分钟可通过 join 进入准备，预约状态保持 scheduled。到达开始时间后主持人才可正式开始。
         无 data。三方拒绝时 msg 形如"会议未开始："+原因，**照实上桌**（后端已把它写成用户可读）。
       x-source: backend/internal/cmd/cmd.go:131 + controller/meeting/meeting.go:267,281,284
       parameters:

@@ -194,6 +194,7 @@ type StateSync struct {
 }
 
 type MeetingInfo struct {
+	occupancyKnown    bool
 	StoppedAt         int64            `json:"stoppedAt"` // 媒体服务实际停止的 Unix 秒
 	Title             string           `json:"title"`
 	MeetingNumber     string           `json:"meetingNumber"`

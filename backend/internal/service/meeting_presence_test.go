@@ -21,7 +21,7 @@ func TestEmptyTimeoutNeedsAnEmptyRoom(t *testing.T) {
 	}
 	db := g.DB()
 	for _, query := range []string{
-		"CREATE TABLE meeting_appointment (ID INTEGER PRIMARY KEY, CREATOR_ID INTEGER, STATUS TEXT, DELETED_AT TIMESTAMP)",
+		"CREATE TABLE meeting_appointment (ID INTEGER PRIMARY KEY, CREATOR_ID INTEGER, STATUS TEXT, START_TIME TIMESTAMP, DELETED_AT TIMESTAMP)",
 		"INSERT INTO meeting_appointment(ID, CREATOR_ID, STATUS) VALUES (1, 10, 'running')",
 	} {
 		if _, err := db.Exec(ctx, query); err != nil {
