@@ -419,6 +419,42 @@ func (s *MeetingService) Start(ctx context.Context, id, userId int64, account st
 	return "", nil
 }
 
+// interviewEarlyJoinMinutes 面试/预约允许提前入会的分钟数（主持人布置、面试者调试设备）。
+const interviewEarlyJoinMinutes = 15
+
+// CheckJoinNotTooEarly 拒绝「离开始时间还太早」的入会。
+// 未到点就入会会把预约单误标成 running，挡住同账号开别的会，且人走了状态还挂着。
+func CheckJoinNotTooEarly(m *entity.MeetingAppointment, now time.Time) error {
+	if m == nil || m.StartTime == nil {
+		return nil
+	}
+	kind := NormalizeLaunchKind(m.LaunchKind, m.Status == consts.MeetingStatusScheduled)
+	if kind != "interview" && kind != "scheduled" && kind != "class" {
+		return nil
+	}
+	openAt := m.StartTime.Time.Add(-time.Duration(interviewEarlyJoinMinutes) * time.Minute)
+	if now.Before(openAt) {
+		return errs.Bizf(
+			"会议将于 %s 开始，最早可提前 %d 分钟进入，请稍后再试",
+			m.StartTime.Format("01-02 15:04"),
+			interviewEarlyJoinMinutes,
+		)
+	}
+	return nil
+}
+
+// ShouldMarkRunningOnJoin 是否在这次入会时把预约单推进为 running。
+// 开始时间还没到就标 running，会被 checkNoActiveMeeting 当成「已有进行中会议」挡住别的会。
+func ShouldMarkRunningOnJoin(m *entity.MeetingAppointment, now time.Time) bool {
+	if m == nil || m.Status != consts.MeetingStatusScheduled {
+		return false
+	}
+	if m.StartTime == nil {
+		return true
+	}
+	return !now.Before(m.StartTime.Time)
+}
+
 // MarkRunning 将仍处于 scheduled 的本地预约单推进为 running（用于首次有人通过门禁入会时）。
 func (s *MeetingService) MarkRunning(ctx context.Context, id int64) {
 	if id <= 0 {
@@ -427,6 +463,28 @@ func (s *MeetingService) MarkRunning(ctx context.Context, id int64) {
 	if err := s.setStatus(ctx, id, consts.MeetingStatusRunning); err != nil {
 		glog.Warningf(ctx, "入会后回写会议 %d running 状态失败: %v", id, err)
 	}
+}
+
+// RevertPrematureRunning 人走光且开始时间还没到：把误标的 running 拨回 scheduled。
+// 否则同账号会被「已有进行中会议」挡住，开不了别的会。
+func (s *MeetingService) RevertPrematureRunning(ctx context.Context, id int64) bool {
+	if id <= 0 || !session.IsManaged(id) {
+		return false
+	}
+	m, err := s.GetDetail(ctx, id)
+	if err != nil || m == nil || m.Status != consts.MeetingStatusRunning {
+		return false
+	}
+	if m.StartTime == nil || !time.Now().Before(m.StartTime.Time) {
+		return false
+	}
+	if err := s.setStatus(ctx, id, consts.MeetingStatusScheduled); err != nil {
+		glog.Warningf(ctx, "会议室已空，回退会议 %d 为 scheduled 失败: %v", id, err)
+		return false
+	}
+	s.ClearHostAbsent(id)
+	glog.Infof(ctx, "会议室已空且未到开始时间，会议 %d 已从 running 回退为 scheduled", id)
+	return true
 }
 
 func (s *MeetingService) Stop(ctx context.Context, id, userId int64) (string, error) {
