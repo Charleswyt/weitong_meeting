@@ -54,6 +54,13 @@
       >
         <i class="ri-user-voice-line" /><span>面试工坊</span>
       </button>
+      <button
+        type="button"
+        class="m-app-pill"
+        @click="openClassroom"
+      >
+        <i class="ri-graduation-cap-line" /><span>培训课堂</span>
+      </button>
     </div>
 
     <section class="m-app-list-wrap" aria-label="会议日程">
@@ -294,6 +301,11 @@
       >
         <i class="ri-user-voice-line" />
         <span>面试工坊</span>
+      </button>
+      <span class="sec-dot" aria-hidden="true" />
+      <button class="sec-link" type="button" @click="openClassroom">
+        <i class="ri-graduation-cap-line" />
+        <span>培训课堂</span>
       </button>
       <form class="sec-join" @submit.prevent="handleInlineJoin">
         <i class="sec-join-ic ri-hashtag" aria-hidden="true" />
@@ -665,7 +677,8 @@ function dayLabel(d: Date): string {
 
 function isBriefTempMeeting(m: MeetingVo): boolean {
   if (m.status !== "ended") return false;
-  if (m.kind === "scheduled" || m.kind === "interview") return false;
+  if (m.kind === "scheduled" || m.kind === "interview" || m.kind === "class")
+    return false;
   const started = m.startedAt ? new Date(m.startedAt).getTime() : NaN;
   const ended = m.endedAt ? Date.parse(m.endedAt) : NaN;
   if (
@@ -762,6 +775,8 @@ function kindLabel(kind?: string) {
       return "预约会议";
     case "interview":
       return "面试";
+    case "class":
+      return "培训课堂";
     case "share":
       return "共享屏幕";
     case "voice":
@@ -820,12 +835,21 @@ async function handleShare(m: MeetingVo) {
 }
 
 function openEdit(m: MeetingVo) {
+  if (m.kind === "class") {
+    // 课节的时间由课堂自己维护，改期要走课程里的「改期」，否则课表与会议会对不上。
+    router.push("/classroom");
+    return;
+  }
   editingMeeting.value = m;
   if (m.kind === "interview") {
     showInterviewDialog.value = true;
     return;
   }
   showScheduleDialog.value = true;
+}
+
+function openClassroom() {
+  router.push("/classroom");
 }
 
 function openInterview() {

@@ -103,7 +103,7 @@ func BuildMeetingOverview(
 		isVoice := isVoiceMeeting(it, title)
 		if isVoice {
 			res.Volume.Voice++
-		} else if k := it.Kind(); k == "scheduled" || k == "interview" {
+		} else if k := it.Kind(); k == "scheduled" || k == "interview" || k == "class" {
 			res.Volume.Scheduled++
 		} else {
 			res.Volume.Quick++

@@ -85,7 +85,7 @@ export function pickBuiltinMicId(devices: MediaDeviceInfo[]): string {
 
 /**
  * 选出本机实际生效的扬声器 deviceId：
- * 1. 若用户手动选定了一个仍在列表里且非 HDMI 显示口的设备，尊重它；
+ * 1. 若用户手动选定了一个仍在列表里的设备，尊重它（包括 HDMI 显示器喇叭）；
  * 2. 否则优先挑选本机自带扬声器/耳机（避开 HDMI / DisplayPort 无喇叭口）；
  * 3. 若全都是 HDMI 或无标签，退回 default。
  */
@@ -101,7 +101,8 @@ export function pickPreferredSpeakerId(
 
   if (preferredId && preferredId !== 'default') {
     const matched = outputs.find((d) => d.deviceId === preferredId)
-    if (matched && !isDisplayAudioDevice(matched.label)) {
+    // 用户点名的设备就是要用的那一只：HDMI 显示器喇叭也一样，不能悄悄换成别的。
+    if (matched) {
       return { deviceId: matched.deviceId, label: matched.label, avoidedHdmi: false }
     }
   }
@@ -122,7 +123,7 @@ export function pickPreferredSpeakerId(
 
 /**
  * 选出本机实际生效的麦克风 deviceId：
- * 1. 若用户手动指定的麦克风仍在列表且非虚拟口，保留；
+ * 1. 若用户手动指定的麦克风仍在列表，保留（包括虚拟声卡）；
  * 2. 否则优先挑选本机真实麦克风（排除立体声混音/虚拟声卡/HDMI）。
  */
 export function pickPreferredMicId(
@@ -134,7 +135,8 @@ export function pickPreferredMicId(
 
   if (preferredId && preferredId !== 'default') {
     const matched = inputs.find((d) => d.deviceId === preferredId)
-    if (matched && !isVirtualOrInvalidMic(matched.label)) {
+    // 点名的麦克风（含虚拟声卡/立体声混音）照用，只在没点名时才自动避开虚拟口。
+    if (matched) {
       return { deviceId: matched.deviceId, label: matched.label }
     }
   }

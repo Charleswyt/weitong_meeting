@@ -408,6 +408,7 @@ import type { ComposeOutcome } from "@/utils/offlineCompose/engine";
 import { useMediaSettings } from "@/composables/useMediaSettings";
 import { useViewport } from "@/composables/useViewport";
 import { listDueFollowups } from "@/api/followup";
+import { useClassReminders } from "@/composables/useClassReminders";
 
 const route = useRoute();
 const router = useRouter();
@@ -679,6 +680,9 @@ const meetingDurationText = computed(() => {
   return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
 });
 
+// 培训课堂提醒（上课前 / 下课前 / 签到 / 作业）：登录态下常驻轮询。
+const classReminders = useClassReminders(router, () => !!userStore.token);
+
 const remindedIds = new Set<string>();
 let followRemindTimer: number | null = null;
 
@@ -719,9 +723,11 @@ onMounted(() => {
   void runDeviceCheck(false);
   void pollFollowReminders();
   followRemindTimer = window.setInterval(() => void pollFollowReminders(), 60_000);
+  classReminders.start();
 });
 
 onBeforeUnmount(() => {
+  classReminders.stop();
   if (followRemindTimer !== null) {
     window.clearInterval(followRemindTimer);
     followRemindTimer = null;

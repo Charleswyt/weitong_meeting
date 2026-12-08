@@ -408,16 +408,24 @@
               </button>
               <p v-if="!voiceRemotePeers.length">还没有其他成员</p>
             </div>
+            <!-- 半双工的发言键放在呼叫面板里、做大：手机单手拇指够得着，不必去够底栏那颗小按钮。 -->
             <button
-              v-if="talkDevice === 'radio'"
+              v-if="talkDevice === 'radio' || talkFloor.duplex === 'half'"
               type="button"
-              class="voice-ptt"
+              class="voice-ptt voice-ptt--big"
+              data-voice-ptt
+              :disabled="talkSuppressed"
               :class="{
                 holding: holdingTalk || (talkFloor.duplex !== 'half' && micOn),
+                latched: talkLatched,
+                'is-ptt': talkHoldMode,
               }"
               @pointerdown="onTalkPointerDown"
               @pointerup="onTalkPointerUp"
-              @pointercancel="onTalkPointerUp"
+              @pointercancel="onTalkPointerCancel"
+              @contextmenu.prevent
+              @selectstart.prevent
+              @dragstart.prevent
               @click="onRadioPttClick"
             >
               <span class="voice-ptt-ring" />
@@ -426,6 +434,16 @@
                 <em>{{ radioPttLabel }}</em>
               </span>
             </button>
+            <p
+              v-if="talkFloor.duplex === 'half' && talkHoldMode"
+              class="voice-ptt-hint"
+            >
+              {{
+                tapToTalk
+                  ? "点一下开始讲话，再点一下结束"
+                  : "按住说话，松开结束；空格键也可以"
+              }}
+            </p>
             <p v-if="talkStatus" class="voice-floor">{{ talkStatus }}</p>
           </section>
         </div>
@@ -603,11 +621,18 @@
                   }}</em>
                 </div>
                 <!-- 采不到轨（设备被占用）是真故障，要盖在名牌上说清楚，别装作黑帧正常。 -->
-                <span v-if="r.isSelf && selfIssueText" class="im-off">{{
-                  selfIssueText
+                <!-- 缩略条的格只有 84px 高，名牌已经排满三行：故障提示改为缩略图角标（见下），不再占第四行。 -->
+                <span v-if="tileIssue(r)" class="im-off">{{
+                  tileIssue(r)
                 }}</span>
-                <span v-else-if="r.error" class="im-off">{{ r.error }}</span>
               </div>
+              <span
+                v-if="tileIssue(r)"
+                class="im-tile-issue"
+                :title="tileIssue(r)"
+              >
+                <i class="ri-error-warning-line" aria-hidden="true" />
+              </span>
               <div
                 v-if="r.handRaised"
                 class="im-hand-raise"
@@ -749,6 +774,27 @@
         @lobby-reject="(userId, name) => void decideLobbyEntry('reject', userId, name)"
       />
 
+      <!-- 语音对讲：边聊边识别决议与待办（责任人 / 事项 / 时限） -->
+      <VoiceFollowupPanel
+        v-if="isVoiceMode"
+        :meeting-id="meetingId"
+        :captions="voiceSpokenLines"
+        :transcribing="captionsOn"
+        :self-name="myName"
+        :peer-names="voicePeerNames"
+        @toggle-speech="assistant?.toggleSpeech()"
+      />
+      <ClassroomPanel
+        v-if="classCtx && classCtx.lesson"
+        ref="classPanelRef"
+        v-model="showClassPanel"
+        :lesson-id="classCtx.lesson.id"
+        :course-id="classCtx.lesson.courseId"
+        :role="classCtx.role || 'student'"
+        :end-remind-min="classCtx.endRemindMin || 5"
+        :pending-homework="classPending"
+        @homework-count="(n) => (classPending = n)"
+      />
       <ChatPanel
         v-if="dock === 'chat'"
         v-model:draft="chatDraft"
@@ -893,10 +939,14 @@
           :class="{
             'im-btn-off': !micOn && !holdingTalk,
             'im-btn-on': holdingTalk || micOn,
+            'is-ptt': talkHoldMode,
           }"
           @pointerdown="onTalkPointerDown"
           @pointerup="onTalkPointerUp"
-          @pointercancel="onTalkPointerUp"
+          @pointercancel="onTalkPointerCancel"
+          @contextmenu.prevent
+          @selectstart.prevent
+          @dragstart.prevent
           @click="onMicButtonClick"
         >
           <i
@@ -983,6 +1033,16 @@
           <i class="ri-chat-3-line" /><span
             >聊天{{ messages.length ? "(" + messages.length + ")" : "" }}</span
           >
+        </button>
+        <button
+          v-if="classCtx && !isCompact"
+          class="im-btn"
+          :class="{ 'im-btn-on': showClassPanel }"
+          style="position: relative"
+          @click="showClassPanel = !showClassPanel"
+        >
+          <i class="ri-graduation-cap-line" /><span>课堂</span>
+          <i v-if="classPanelRef?.needSign && !showClassPanel" class="im-class-dot" />
         </button>
         <div class="im-react">
           <button
@@ -1096,6 +1156,9 @@
               >
               <el-dropdown-item v-if="isCompact" command="invite"
                 ><i class="ri-user-add-line" /> 邀请</el-dropdown-item
+              >
+              <el-dropdown-item v-if="isCompact && classCtx" command="class"
+                ><i class="ri-graduation-cap-line" /> 课堂</el-dropdown-item
               >
               <el-dropdown-item v-if="isCompact" command="chat"
                 ><i class="ri-chat-3-line" /> 聊天{{
@@ -1359,6 +1422,9 @@ import MemberPanel, {
   type MemberRow,
 } from "@/components/panels/MemberPanel.vue";
 import ChatPanel from "@/components/panels/ChatPanel.vue";
+import ClassroomPanel from "@/components/classroom/ClassroomPanel.vue";
+import VoiceFollowupPanel from "@/components/meeting/VoiceFollowupPanel.vue";
+import { getClassByMeeting, type ClassContextRes } from "@/api/classroom";
 import {
   getMeetingState,
   getMeetingDetail,
@@ -1882,7 +1948,11 @@ async function reconcileAudioDevices(reason: "init" | "devicechange") {
     latestHeadset = headset;
     headsetAvailable.value = !!headset;
 
-    if (headset && (reason === "init" || appeared)) {
+    // 设置里点名了别的扬声器时，进会不要自动抢成耳机；新插入耳机（appeared）仍然切过去。
+    const pinnedSpeaker = media.effectivePrefs()?.speakerDeviceId || "";
+    const pinnedElsewhere =
+      !!pinnedSpeaker && !!headset && pinnedSpeaker !== headset.speakerId;
+    if (headset && ((reason === "init" && !pinnedElsewhere) || appeared)) {
       await useHeadset(
         appeared && reason === "devicechange" ? "plug" : "quiet",
       );
@@ -1904,7 +1974,7 @@ async function reconcileAudioDevices(reason: "init" | "devicechange") {
     }
     const pickedSpeaker = handheld
       ? null
-      : pickPreferredSpeakerId(devs, media.prefs.value?.speakerDeviceId);
+      : pickPreferredSpeakerId(devs, media.effectivePrefs()?.speakerDeviceId);
     if (pickedSpeaker?.deviceId) {
       const changed = activeSpeakerSinkId.value !== pickedSpeaker.deviceId;
       activeSpeakerSinkId.value = pickedSpeaker.deviceId;
@@ -1965,7 +2035,7 @@ async function leaveHeadset(next: "loudspeaker" | "earpiece") {
   if (!handheld) {
     const picked = pickPreferredSpeakerId(
       devs,
-      media.prefs.value?.speakerDeviceId,
+      media.effectivePrefs()?.speakerDeviceId,
     );
     if (picked.deviceId && !/headset|headphone|蓝牙|耳机/i.test(picked.label)) {
       activeSpeakerSinkId.value = picked.deviceId;
@@ -2230,6 +2300,8 @@ function formatResolutionSpec(height?: number, fps?: number): string {
 const measuredFps = ref<Record<string, number>>({});
 const decodedSamples = new Map<string, { n: number; t: number }>();
 function sampleMeasuredFps() {
+  // 草稿里的 decoded 才是此刻真值：先提交再采，帧率不被节流延迟带偏。
+  flushStats();
   const now = performance.now();
   const next: Record<string, number> = {};
   for (const [id, st] of Object.entries(streamStats.value)) {
@@ -2763,12 +2835,17 @@ async function copyInviteLink() {
 
 // 采不到轨是真故障，盖在名牌上说清楚；其余"没画面"由头像格自行提示。
 const selfIssueText = computed(() =>
-  cameraMissing.value
+  // 共享屏幕时这一格出的是屏幕轨，摄像头没采到不影响别人看到的内容，不再提示这条。
+  cameraMissing.value && !sharing.value
     ? "未采集到画面（设备可能被占用）"
     : micMissing.value
       ? "未采集到声音"
       : "",
 );
+function tileIssue(r: MemberRow): string {
+  if (r.isSelf) return selfIssueText.value;
+  return r.error || "";
+}
 
 const netText = computed(() =>
   net.value ? net.value.label + " · " + net.value.rttMs + "ms" : "检测中",
@@ -2923,8 +3000,36 @@ function onMeetingPointerDown(ev: PointerEvent) {
   void reviveSilentMic();
 }
 
+// 规范：给 canvas.width/height 赋值**即使同值也会清空位图**。播放器若逐帧写尺寸，
+// 每帧都有一个「已清空、未重画」的窗口，叠上分辨率切档就是肉眼可见的闪烁。
+// 这里在实例上拦住同值赋值（真正换档仍照常重置）。
+function guardCanvasResize(el: HTMLCanvasElement) {
+  const tagged = el as HTMLCanvasElement & { __sizeGuard?: boolean };
+  if (tagged.__sizeGuard) return;
+  tagged.__sizeGuard = true;
+  for (const key of ["width", "height"] as const) {
+    const desc = Object.getOwnPropertyDescriptor(
+      HTMLCanvasElement.prototype,
+      key,
+    );
+    const get = desc?.get;
+    const set = desc?.set;
+    if (!get || !set) continue;
+    Object.defineProperty(el, key, {
+      configurable: true,
+      enumerable: true,
+      get: () => get.call(el),
+      set: (v: unknown) => {
+        if (typeof v === "number" && v === get.call(el)) return;
+        set.call(el, v);
+      },
+    });
+  }
+}
+
 function setCanvasRef(id: string, el: HTMLCanvasElement | null) {
   if (el) {
+    guardCanvasResize(el);
     canvasRefs.set(id, el);
     return;
   }
@@ -2990,6 +3095,7 @@ type MoreCmd =
   | "assistant"
   | "invite"
   | "chat"
+  | "class"
   | "share"
   | "stats"
   | "local-rec"
@@ -3042,6 +3148,7 @@ function onMoreCommand(cmd: string | number | object) {
   else if (c === "assistant") openAssistant("materials");
   else if (c === "invite") showInvite.value = true;
   else if (c === "chat") toggleDock("chat");
+  else if (c === "class") showClassPanel.value = !showClassPanel.value;
   else if (c === "share") void toggleShare();
   else if (c === "stats") toggleDock("stats");
   else if (c === "local-rec") void rsToggle().then(handleRecordResult);
@@ -3070,8 +3177,10 @@ async function toggleFullscreen() {
       await document.exitFullscreen();
       isFullscreen.value = false;
     } else {
-      const target = imRootRef.value || document.documentElement;
-      await target.requestFullscreen();
+      // 全屏整页而不是 im-root：浏览器只渲染全屏元素内部，下拉菜单、确认框、抽屉、提示
+      // 都挂在 body 上，全屏 im-root 时它们弹在全屏区域外看不见（「点更多没反应」）。
+      // 会中页靠 .is-fullscreen 的固定定位铺满屏幕。
+      await document.documentElement.requestFullscreen();
       isFullscreen.value = true;
       railOpen.value = false;
       dock.value = "none";
@@ -3623,6 +3732,7 @@ async function pushTelemetry() {
 }
 
 async function toggleMic() {
+  cancelVoiceMicRetry(); // 用户亲手点了：以这次为准，不再自动重试
   primeMicrophoneMeter();
   micOn.value = !micOn.value;
   // 对齐三方 detachLocalMediaImmediately：静音=拆掉整条 audio 发布（而不是发停不掉的黑轨），
@@ -4257,6 +4367,18 @@ watch(isVoiceMode, (on) => {
 const voiceRemotePeers = computed(() =>
   joinedRows.value.filter((r) => !r.isSelf),
 );
+// 语音对讲的「决议与待办」识别：转写取自会议助手，对方名字取自在会成员。
+const voiceSpokenLines = computed(() =>
+  (assistant.value?.state?.captions || []).map((c) => ({
+    id: c.id,
+    speaker: c.speaker,
+    text: c.text,
+    at: c.at,
+  })),
+);
+const voicePeerNames = computed(() =>
+  voiceRemotePeers.value.map((p) => p.name).filter(Boolean),
+);
 /** 语音舞台：对方优先居中展示，自己放次位；无人时只显示自己。 */
 const voiceStagePeers = computed(() => {
   const remotes = voiceRemotePeers.value;
@@ -4285,7 +4407,11 @@ const talkFloor = ref<TalkFloor>({
   locked: false,
 });
 const holdingTalk = ref(false);
+// 轻点（触摸、按下到抬起很短）= 持续讲话，再点一下结束；手机上手指一抖就被系统判成取消，
+// 这样至少不会一按就被静音。
+const talkLatched = ref(false);
 let talkGen = 0;
+let talkAcquiring = false;
 let talkServer = true;
 let talkWarned = false;
 
@@ -4337,12 +4463,23 @@ const micButtonLabel = computed(() => {
   }
   if (talkSuppressed.value)
     return talkFloor.value.locked ? "不可打断" : "话权占用";
-  return holdingTalk.value ? "松开结束" : "按住讲话";
+  if (holdingTalk.value) return talkLatched.value ? "点击结束" : "松开结束";
+  return tapToTalk.value ? "点击讲话" : "按住讲话";
 });
 const radioPttLabel = computed(() => {
   if (talkFloor.value.duplex !== "half") return micOn.value ? "静音" : "开麦";
-  return holdingTalk.value ? "讲话中" : "按住讲话";
+  if (talkSuppressed.value)
+    return talkFloor.value.locked ? "不可打断" : "话权占用";
+  if (holdingTalk.value) return talkLatched.value ? "讲话中 · 点击结束" : "讲话中";
+  return tapToTalk.value ? "点击讲话" : "按住讲话";
 });
+// 触屏设备：点一下开始、再点一下结束；有鼠标的设备仍是按住讲话。
+const tapToTalk = computed(
+  () =>
+    isPhone.value ||
+    handheld ||
+    (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches),
+);
 const talkStatus = computed(() => {
   if (!isVoiceMode.value) return "";
   const floor = talkFloor.value;
@@ -4439,9 +4576,11 @@ async function sendTalk(body: {
   }
 }
 
-async function silenceForFloor() {
+async function silenceForFloor(reason = "") {
   holdingTalk.value = false;
+  talkLatched.value = false;
   if (!micOn.value && !whipAudio.published()) return;
+  console.info("[talk] 静音：", reason || "话权变化");
   micOn.value = false;
   stopSpeaking();
   await pushMediaState();
@@ -4461,25 +4600,32 @@ async function beginTalkHold() {
   }
   const gen = ++talkGen;
   holdingTalk.value = true;
-  const data = await sendTalk({ action: "acquire", force: talkForce.value });
+  talkAcquiring = true;
+  let data: Awaited<ReturnType<typeof sendTalk>>;
+  try {
+    data = await sendTalk({ action: "acquire", force: talkForce.value });
+  } finally {
+    talkAcquiring = false;
+  }
   if (gen !== talkGen || !holdingTalk.value) {
     if (data?.granted) await sendTalk({ action: "release" });
     return;
   }
   if (!data?.granted) {
     holdingTalk.value = false;
+    talkLatched.value = false;
     ElMessage.warning(talkReason(data?.reason));
     return;
   }
   await openMicForTalk();
 }
 
-async function endTalkHold() {
+async function endTalkHold(reason = "松手") {
   if (!holdingTalk.value) return;
   talkGen += 1;
   holdingTalk.value = false;
   await sendTalk({ action: "release" });
-  await silenceForFloor();
+  await silenceForFloor(reason);
 }
 
 async function openMicForTalk() {
@@ -4488,8 +4634,12 @@ async function openMicForTalk() {
   try {
     const track = await ensureLiveMicTrack();
     if (!track || !micOn.value) {
+      console.warn("[talk] 开麦失败：没有可用音轨", { track: !!track, micOn: micOn.value });
       micOn.value = false;
+      holdingTalk.value = false;
+      talkLatched.value = false;
       await sendTalk({ action: "release" });
+      if (!track) ElMessage.warning("没有拿到麦克风，请检查麦克风权限后重试");
       return;
     }
     track.enabled = true;
@@ -4497,11 +4647,42 @@ async function openMicForTalk() {
     watchSpeaking(selfStream.value);
     await pushMediaState();
     if (canPublish.value) await publishMicrophone();
+    voiceMicRetries = 0;
   } catch (e) {
     console.warn("[talk] 开麦失败", e);
     micOn.value = false;
+    holdingTalk.value = false;
+    talkLatched.value = false;
     await sendTalk({ action: "release" });
+    // 以前这里静默回到静音，用户只看到「一按就静音」却不知道为什么。
+    const msg = describePublishError(e, "麦克风没推出去，请重试");
+    if (msg && voiceMicRetries === 0) ElMessage.error(msg);
+    scheduleVoiceMicRetry();
   }
+}
+
+// 全双工没有「按一下」这个动作：入会/切回全双工那一次开麦若撞上上游瞬时不可用，
+// 以前就停在静音，两边都没声音、也没人知道要手动点。现在退避重试几次，成功即止。
+let voiceMicRetries = 0;
+let voiceMicRetryTimer = 0;
+const VOICE_MIC_RETRY_MS = [2000, 5000, 10000, 20000];
+
+function cancelVoiceMicRetry() {
+  window.clearTimeout(voiceMicRetryTimer);
+  voiceMicRetryTimer = 0;
+}
+
+function scheduleVoiceMicRetry() {
+  if (!isVoiceMode.value || talkFloor.value.duplex !== "full") return;
+  if (voiceMicRetries >= VOICE_MIC_RETRY_MS.length) return;
+  cancelVoiceMicRetry();
+  const wait = VOICE_MIC_RETRY_MS[voiceMicRetries++];
+  console.info(`[talk] 全双工开麦失败，${wait / 1000}s 后重试（第 ${voiceMicRetries} 次）`);
+  voiceMicRetryTimer = window.setTimeout(() => {
+    voiceMicRetryTimer = 0;
+    if (!admitted.value || micOn.value) return;
+    void ensureVoiceMicOpen(true);
+  }, wait);
 }
 
 function onMicButtonClick() {
@@ -4521,17 +4702,86 @@ function onRadioPttClick() {
   onMicButtonClick();
 }
 
+// 手机上按住时手指轻微移动、或长按超过系统阈值，浏览器会把这次触摸改判成滚动/长按菜单并发
+// pointercancel —— 那不是松手。触摸按住改为以「最后一根手指抬起」为准，另在切后台时兜底松开，
+// 免得麦一直开着。
+let disarmTalkRelease: (() => void) | null = null;
+function releaseTalk(reason: string) {
+  console.info("[talk] 结束讲话：", reason);
+  disarmTalkRelease?.();
+  talkLatched.value = false;
+  if (holdingTalk.value) void endTalkHold(reason);
+}
+
+/** 鼠标按住后松开。触摸是「点一下开、再点一下关」，抬手不结束讲话。 */
+function settleTalkPress(cancelled = false) {
+  if (!holdingTalk.value) {
+    disarmTalkRelease?.();
+    return;
+  }
+  if (talkLatched.value) return;
+  releaseTalk(cancelled ? "指针取消" : "松手");
+}
+
+function armTalkRelease(pointerId: number) {
+  disarmTalkRelease?.();
+  const onPointerUp = (e: PointerEvent) => {
+    if (e.pointerId === pointerId) settleTalkPress();
+  };
+  const onTouchEnd = (e: TouchEvent) => {
+    if (e.touches.length === 0) settleTalkPress();
+  };
+  const onTouchCancel = (e: TouchEvent) => {
+    if (e.touches.length === 0) settleTalkPress(true);
+  };
+  const onHidden = () => {
+    if (document.hidden) releaseTalk("切到后台");
+  };
+  window.addEventListener("pointerup", onPointerUp, true);
+  window.addEventListener("touchend", onTouchEnd, true);
+  window.addEventListener("touchcancel", onTouchCancel, true);
+  document.addEventListener("visibilitychange", onHidden);
+  disarmTalkRelease = () => {
+    disarmTalkRelease = null;
+    window.removeEventListener("pointerup", onPointerUp, true);
+    window.removeEventListener("touchend", onTouchEnd, true);
+    window.removeEventListener("touchcancel", onTouchCancel, true);
+    document.removeEventListener("visibilitychange", onHidden);
+  };
+}
+
 function onTalkPointerDown(ev: PointerEvent) {
   if (!talkHoldMode.value) return;
   ev.preventDefault();
+  // 触摸（手机/平板）：点一下开始讲话，再点一下结束 —— 按住在手机上不可靠。
+  // 鼠标仍是按住讲话、松开结束（电脑上本来就好用，空格键同理）。
+  if (ev.pointerType !== "mouse") {
+    if (holdingTalk.value) {
+      if (talkLatched.value) releaseTalk("再次点击");
+      return;
+    }
+    talkLatched.value = true;
+    armTalkRelease(ev.pointerId); // 仅用于切后台时自动结束
+    void beginTalkHold().then(() => {
+      if (!holdingTalk.value) talkLatched.value = false;
+    });
+    return;
+  }
+  if (holdingTalk.value) return;
   const el = ev.currentTarget;
   if (el instanceof HTMLElement) el.setPointerCapture?.(ev.pointerId);
+  armTalkRelease(ev.pointerId);
   void beginTalkHold();
 }
 
-function onTalkPointerUp() {
-  if (!holdingTalk.value) return;
-  void endTalkHold();
+function onTalkPointerCancel(ev: PointerEvent) {
+  if (ev.pointerType !== "mouse") return; // 触摸不靠抬手收尾
+  settleTalkPress(true);
+}
+
+function onTalkPointerUp(ev?: PointerEvent) {
+  if (ev && ev.pointerType !== "mouse") return; // 触摸由 window 级监听统一收尾
+  settleTalkPress();
 }
 
 function talkAudience() {
@@ -4692,20 +4942,39 @@ function onTalkKeyUp(ev: KeyboardEvent) {
   void endTalkHold();
 }
 
+// 手机上第一次按下才去要麦克风，系统弹权限框/切音频路由会把这次触摸打断。
+// 进入半双工时就把音轨备好（只采集、不发布），按下时只剩抢话权和推流。
+watch(
+  talkHoldMode,
+  (on) => {
+    if (!on || !admitted.value || micMissing.value) return;
+    void ensureLiveMicTrack().catch((e) =>
+      console.warn("[talk] 预备麦克风失败", e),
+    );
+  },
+  { immediate: true },
+);
+
 watch(
   talkFloor,
   (floor, prev) => {
     const outsider =
       isVoiceMode.value && floor.scope !== "all" && !inTalkAudience(myId.value);
+    // 抢话权的请求还在路上时，话权暂时还不是我的 —— 这不是「被别人抢走」，不能因此静音。
     const lostFloor =
       isVoiceMode.value &&
       floor.duplex === "half" &&
-      floor.holderId !== myId.value;
+      floor.holderId !== myId.value &&
+      !talkAcquiring;
     if (
       (outsider || lostFloor) &&
       (micOn.value || whipAudio.published() || holdingTalk.value)
     ) {
-      void silenceForFloor();
+      void silenceForFloor(
+        outsider
+          ? "不在呼叫范围"
+          : `话权在 ${floor.holderId || "空闲"}，本端 ${myId.value}`,
+      );
     } else if (
       isVoiceMode.value &&
       floor.duplex === "full" &&
@@ -4835,6 +5104,24 @@ ws.onHands((ids) => {
   raisedHands.value = next;
 });
 ws.onReact((id, emoji) => showReaction(id, emoji));
+
+// ---- 培训课堂：这场会若是某节课，会中多出「课堂」面板（签到 / 作业 / 下课倒计时） ----
+const classCtx = ref<ClassContextRes | null>(null);
+const showClassPanel = ref(false);
+const classPanelRef = ref<InstanceType<typeof ClassroomPanel> | null>(null);
+const classPending = ref(0);
+async function loadClassCtx() {
+  if (!meetingId) return;
+  try {
+    const res = await getClassByMeeting(meetingId);
+    const d = res || null;
+    classCtx.value = d && d.isClass && d.lesson ? d : null;
+    classPending.value = d?.pendingHomework || 0;
+  } catch {
+    classCtx.value = null;
+  }
+}
+ws.onClass((e) => classPanelRef.value?.handleEvent(e));
 ws.onInk((payload) => annotationRef.value?.applyInk(payload));
 ws.onLaser((payload) => {
   if (!payload.participantId) return;
@@ -4883,6 +5170,8 @@ const kindBadge = computed(() => {
       return "预约会议";
     case "interview":
       return "面试";
+    case "class":
+      return "培训课堂";
     default:
       return "";
   }
@@ -4906,13 +5195,33 @@ async function applyLaunchIntentOnce() {
 }
 
 async function onPrefsChanged() {
+  // 麦克风：重新采集并（换了设备时）重开音频发布，见 attachSelfMedia。
   await attachSelfMedia();
-  if (!handheld) {
-    await media.setElementSink(
-      [...streamRefs.values()],
-      media.effectivePrefs()?.speakerDeviceId || "",
-    );
+  if (handheld) return;
+  // 扬声器：设置里点名的那只要真的落到所有远端音频上。
+  // 过去只对视频元素 setSinkId、activeSpeakerSinkId 没更新，远端 <audio> 仍在旧设备出声，
+  // 之后新建的播放元素也会按旧值绑定。
+  const picked = media.effectivePrefs()?.speakerDeviceId || "";
+  if (
+    speakerRoute.value === "headset" &&
+    picked &&
+    picked !== activeSpeakerSinkId.value
+  ) {
+    // 用户明确换到另一只扬声器：不再被耳机自动路由压住。
+    speakerRoute.value = "loudspeaker";
+    setOutputRoute("loudspeaker");
   }
+  if (speakerRoute.value !== "headset") {
+    const devs = await navigator.mediaDevices
+      .enumerateDevices()
+      .catch(() => [] as MediaDeviceInfo[]);
+    activeSpeakerSinkId.value = pickPreferredSpeakerId(devs, picked).deviceId;
+  }
+  await media.setElementSink(
+    [...streamRefs.values()],
+    activeSpeakerSinkId.value,
+  );
+  await syncHeard(speakerMuted.value, activeSpeakerSinkId.value);
 }
 
 async function leave() {
@@ -5298,11 +5607,7 @@ function dropLanWhepLeg(id: string) {
   // 基准与统计条目必须跟着腿一起走：留着就是拿上一腿的起点量这一腿，
   // 界面上会显示一个既不属于旧腿也不属于新腿的延迟数。
   driftMeters.delete(id);
-  if (streamStats.value[id]) {
-    const restStats = { ...streamStats.value };
-    delete restStats[id];
-    streamStats.value = restStats;
-  }
+  dropStat(id);
   const rest = { ...lanWhepVideo.value };
   delete rest[id];
   lanWhepVideo.value = rest;
@@ -5324,9 +5629,7 @@ async function attachLanWhepVideoLeg(s: StreamVo) {
     playerCanvases.delete(s.id);
     // 直连腿的基准与统计同样不能留给新腿：两条腿的源时刻不在同一个起点上。
     driftMeters.delete(s.id);
-    const restStats = { ...streamStats.value };
-    delete restStats[s.id];
-    streamStats.value = restStats;
+    dropStat(s.id);
   }
   const player = await subscribeWhepVideo(
     whepSubscribePath(meetingId, s.id),
@@ -5581,6 +5884,47 @@ interface StreamStat {
   playoutSampledAt?: number;
 }
 const streamStats = ref<Record<string, StreamStat>>({});
+// 逐帧统计（decoded/pts/delay/漂移、网络分片字节数）以前每帧整对象替换 streamStats：
+// joinedRows / panelRows / 统计条等 computed 随之按帧率重算，整页模板按帧重新 patch，
+// 分辨率自适应切档时更是叠在布局重排上，画面就表现为闪烁、掉帧抖动。
+// 现在写入先落到非响应式草稿，最多每 STATS_FLUSH_MS 才提交一次；新流首条立即提交（UI 马上出规格），
+// 删流立即提交，采样类读取（fps/码率）先 flush 保证口径精确。
+let statsDraft: Record<string, StreamStat> | null = null;
+let statsFlushTimer = 0;
+const STATS_FLUSH_MS = 400;
+function flushStats() {
+  if (statsFlushTimer) {
+    window.clearTimeout(statsFlushTimer);
+    statsFlushTimer = 0;
+  }
+  if (!statsDraft) return;
+  streamStats.value = statsDraft;
+  statsDraft = null;
+}
+function readStat(id: string): StreamStat | undefined {
+  return (statsDraft ?? streamStats.value)[id];
+}
+function writeStat(id: string, stat: StreamStat) {
+  const isNew = !readStat(id);
+  if (!statsDraft) statsDraft = { ...streamStats.value };
+  statsDraft[id] = stat;
+  if (isNew) {
+    flushStats();
+    return;
+  }
+  if (!statsFlushTimer) {
+    statsFlushTimer = window.setTimeout(() => {
+      statsFlushTimer = 0;
+      flushStats();
+    }, STATS_FLUSH_MS);
+  }
+}
+function dropStat(id: string) {
+  if (!readStat(id)) return;
+  if (!statsDraft) statsDraft = { ...streamStats.value };
+  delete statsDraft[id];
+  flushStats();
+}
 // 一条腿一个漂移表：换腿/换源钟都要重立基准，所以它的生命周期跟播放器一致，不跟帧走。
 const driftMeters = new Map<string, FrameDriftMeter>();
 function recordDrift(
@@ -5595,17 +5939,14 @@ function recordDrift(
   const meter = driftMeters.get(id) ?? new FrameDriftMeter();
   driftMeters.set(id, meter);
   const drift = meter.observe(sample);
-  const prev = streamStats.value[id];
+  const prev = readStat(id);
   if (!prev || drift === null) return;
-  streamStats.value = {
-    ...streamStats.value,
-    [id]: {
-      ...prev,
-      driftMs: drift.driftMs,
-      driftEstimated: drift.estimated,
-      driftResets: drift.resets,
-    },
-  };
+  writeStat(id, {
+    ...prev,
+    driftMs: drift.driftMs,
+    driftEstimated: drift.estimated,
+    driftResets: drift.resets,
+  });
 }
 function recordVideoFrame(id: string, f: MediaFrame) {
   // 播放器交出来的 `timestamp` 已经是**微秒**：它在解封装时按容器时基换算过
@@ -5615,28 +5956,25 @@ function recordVideoFrame(id: string, f: MediaFrame) {
   const captureMs =
     Number(f.session?.baseUnixNs ?? 0n) / 1e6 + f.timestamp / 1000;
   const playMs = performance.timeOrigin + performance.now();
-  const prev = streamStats.value[id];
-  streamStats.value = {
-    ...streamStats.value,
-    [id]: {
-      pts: f.timestamp,
-      captureMs,
-      playMs,
-      delayMs: playMs - captureMs,
-      decoded: (prev?.decoded ?? 0) + 1,
-      bytes: prev?.bytes ?? 0,
-      // 分辨率与帧率取自帧头的会话描述，是采集端真实推出来的值
-      w: f.session?.width || prev?.w || 0,
-      h: f.session?.height || prev?.h || 0,
-      fps: f.session?.fpsMilli ? f.session.fpsMilli / 1000 : prev?.fps || 0,
-      driftMs: prev?.driftMs,
-      driftEstimated: prev?.driftEstimated,
-      driftResets: prev?.driftResets,
-      // 直连腿不经 WebRTC，没有 PC 也没有接收方，这两个量**结构上取不到**，不是"还没取到"。
-      estimatedPlayoutEpochMs: prev?.estimatedPlayoutEpochMs,
-      trackDeliveryEpochMs: prev?.trackDeliveryEpochMs,
-    },
-  };
+  const prev = readStat(id);
+  writeStat(id, {
+    pts: f.timestamp,
+    captureMs,
+    playMs,
+    delayMs: playMs - captureMs,
+    decoded: (prev?.decoded ?? 0) + 1,
+    bytes: prev?.bytes ?? 0,
+    // 分辨率与帧率取自帧头的会话描述，是采集端真实推出来的值
+    w: f.session?.width || prev?.w || 0,
+    h: f.session?.height || prev?.h || 0,
+    fps: f.session?.fpsMilli ? f.session.fpsMilli / 1000 : prev?.fps || 0,
+    driftMs: prev?.driftMs,
+    driftEstimated: prev?.driftEstimated,
+    driftResets: prev?.driftResets,
+    // 直连腿不经 WebRTC，没有 PC 也没有接收方，这两个量**结构上取不到**，不是"还没取到"。
+    estimatedPlayoutEpochMs: prev?.estimatedPlayoutEpochMs,
+    trackDeliveryEpochMs: prev?.trackDeliveryEpochMs,
+  });
   // 直连腿的源时刻就在帧头里（会话基准 + 微秒 PTS），不需要问浏览器 —— 与 WHEP 腿共用同一个漂移口径。
   recordDrift(id, {
     sourceMs: captureMs,
@@ -5687,7 +6025,7 @@ function stopFrameTimes() {
 
 /** 局域网 WHEP 腿的实测统计：这一路不经我方容器，每一项都只能从 PC 的 getStats 拿。 */
 function recordLanWhepStats(id: string, st: WhepStats) {
-  const prev = streamStats.value[id] ?? {
+  const prev = readStat(id) ?? {
     pts: 0,
     captureMs: 0,
     playMs: 0,
@@ -5708,24 +6046,21 @@ function recordLanWhepStats(id: string, st: WhepStats) {
   // 这两个量是"此刻播到哪"，不是累计值 —— 拿 30 秒前的旧样本去减今天的新样本会得出一个
   // 看起来很合理的假数，所以**原样覆盖**（这次没给就是 0），新旧由采样时刻去判，不靠"留着上次的"。
   const sampled = st.estimatedPlayoutEpochMs > 0 || st.trackDeliveryEpochMs > 0;
-  streamStats.value = {
-    ...streamStats.value,
-    [id]: {
-      ...prev,
-      bytes: st.bytesReceived,
-      decoded: st.framesDecoded,
-      w: st.width || prev.w,
-      h: st.height || prev.h,
-      fps: st.fps || prev.fps,
-      estimatedPlayoutEpochMs: st.estimatedPlayoutEpochMs,
-      trackDeliveryEpochMs: st.trackDeliveryEpochMs,
-      playoutSampledAt: sampled ? performance.now() : prev.playoutSampledAt,
-      captureMs: captureMs || prev.captureMs,
-    },
-  };
+  writeStat(id, {
+    ...prev,
+    bytes: st.bytesReceived,
+    decoded: st.framesDecoded,
+    w: st.width || prev.w,
+    h: st.height || prev.h,
+    fps: st.fps || prev.fps,
+    estimatedPlayoutEpochMs: st.estimatedPlayoutEpochMs,
+    trackDeliveryEpochMs: st.trackDeliveryEpochMs,
+    playoutSampledAt: sampled ? performance.now() : prev.playoutSampledAt,
+    captureMs: captureMs || prev.captureMs,
+  });
 }
 function setStreamBytes(id: string, bytes: number) {
-  const prev = streamStats.value[id] ?? {
+  const prev = readStat(id) ?? {
     pts: 0,
     captureMs: 0,
     playMs: 0,
@@ -5736,7 +6071,7 @@ function setStreamBytes(id: string, bytes: number) {
     h: 0,
     fps: 0,
   };
-  streamStats.value = { ...streamStats.value, [id]: { ...prev, bytes } };
+  writeStat(id, { ...prev, bytes });
 }
 const uplinkBytes = ref(0);
 // 统计条说的是**主画面那一格**，所以它的主体只能由 mainRow 决定。原先"没聚焦就取第一条
@@ -5936,6 +6271,11 @@ onBeforeUnmount(() => {
     window.clearInterval(trafficTickTimer);
     trafficTickTimer = null;
   }
+  if (statsFlushTimer) {
+    window.clearTimeout(statsFlushTimer);
+    statsFlushTimer = 0;
+  }
+  statsDraft = null;
 });
 
 // 相对帧延迟 = 以本次播放收到的第一个有效帧为基准的漂移量：本地钟多走了多少、源时间只走了多少，
@@ -6039,6 +6379,7 @@ const focusAvSyncTitle = computed(() => {
 let ratePrev = { id: "", bytes: 0, at: 0 };
 function sampleFocusRate() {
   const id = focusedStream.value?.id || "";
+  flushStats();
   const st = id ? streamStats.value[id] : null;
   const now = performance.now();
   if (!st) {
@@ -6174,6 +6515,7 @@ onMounted(() => {
   );
   void reconcileAudioDevices("init");
   loadInitial();
+  void loadClassCtx();
   meetingClockTimer = window.setInterval(() => {
     clockNow.value = Date.now();
   }, 1000);
@@ -6195,6 +6537,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("pointerdown", onMeetingPointerDown, true);
   window.removeEventListener("keydown", onTalkKeyDown);
   window.removeEventListener("keyup", onTalkKeyUp);
+  disarmTalkRelease?.();
+  cancelVoiceMicRetry();
   window.removeEventListener("resize", onReactPopReposition);
   window.removeEventListener("scroll", onReactPopReposition, true);
   reactOpen.value = false;
@@ -6227,6 +6571,10 @@ onBeforeUnmount(() => {
   background: var(--bg-dark);
 }
 .im-root.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  /* 盖住外壳侧栏/顶栏，但低于 Element Plus 弹层（z-index 自 2000 起），菜单与确认框仍浮在上面 */
+  z-index: 1900;
   width: 100vw;
   height: 100vh;
   height: 100dvh;
@@ -6584,7 +6932,13 @@ onBeforeUnmount(() => {
   gap: 14px;
   padding: 18px;
   min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  /* 窗口/分辨率变化时内容高度恰好在「刚好放下 / 略超」之间：滚动条一出现就吃掉宽度、
+     瓦片按宽度重算高度、滚动条又消失……这个回路就是自适应时的闪烁抖动。
+     常驻槽位让可用宽度恒定，回路不成立。 */
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
 }
 /* 主画面统计条（第3项）：挂在主画面窗格内部（.im-tile 本身 relative + overflow hidden），
    贴在窗格下沿、不越过窗格边界；平时藏在窗格下沿外，鼠标划过从下往上浮出，10 秒后原路收回。 */
@@ -7018,6 +7372,8 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #fff;
   background: rgba(15, 23, 42, 0.55);
+  /* 速率/分辨率每秒刷新：等宽数字，数值位数变化不再牵动整行换行与宽度。 */
+  font-variant-numeric: tabular-nums;
 }
 .im-tile-line {
   display: flex;
@@ -7229,6 +7585,38 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 故障提示两种形态：大格显示名牌上的整句（.im-off）；缩略格（顶部缩略条、共享时的 112×79 小格）
+   放不下第四行，改为左上角小角标，悬停看全文。角标不参与排版。 */
+.im-tile-issue {
+  display: none;
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 6;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.78);
+  cursor: help;
+}
+.im-tile-strip .im-tile-issue,
+.im-stage.is-sharing .im-tile:not(.focused):not(.im-tile-share) .im-tile-issue,
+.im-stage-grid.is-spotlight .im-tile:not(.focused):not(.im-tile-spotlight) .im-tile-issue {
+  display: inline-flex;
+}
+.im-tile-strip .im-tile-issue {
+  top: 12px;
+  left: 14px;
+}
+.im-tile-strip .im-off,
+.im-stage.is-sharing .im-tile:not(.focused):not(.im-tile-share) .im-off,
+.im-stage-grid.is-spotlight .im-tile:not(.focused):not(.im-tile-spotlight) .im-off {
+  display: none;
+}
 .im-hand-raise {
   position: absolute;
   top: 10px;
@@ -7407,6 +7795,16 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 /* 原型控制键：remixicon 图标在上、文字在下 */
+.im-class-dot {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e5484d;
+}
+
 .im-btn {
   display: flex;
   flex-direction: column;
@@ -7962,6 +8360,27 @@ onBeforeUnmount(() => {
   color: #b7c6e4;
   text-align: center;
 }
+/* 按住讲话：这颗按钮上的触摸不许被浏览器拿去滚动、缩放、选字或弹长按菜单，
+   否则按住时手指一挪就被判成手势、等于松手。 */
+.is-ptt,
+.voice-ptt,
+.voice-ptt *,
+.voice-console,
+.im-btn[data-mic-toggle],
+.im-btn[data-mic-toggle] * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.is-ptt,
+.voice-ptt {
+  touch-action: none;
+}
+.voice-ptt *,
+.im-btn[data-mic-toggle] * {
+  pointer-events: none; /* 触点始终落在按钮本身，长按不会落到里面的文字/图标上触发选字 */
+}
 .voice-ptt {
   position: relative;
   width: 112px;
@@ -8000,6 +8419,50 @@ onBeforeUnmount(() => {
   font-style: normal;
   font-size: 12px;
   font-weight: 650;
+}
+/* 呼叫面板里的发言键：整行宽的大按键，拇指够得着、按得准。 */
+.voice-ptt.voice-ptt--big {
+  width: 100%;
+  height: 128px;
+  margin: 10px 0 0;
+  border-radius: 26px;
+}
+.voice-ptt--big .voice-ptt-ring {
+  border-radius: 26px;
+}
+.voice-ptt--big .voice-ptt-core {
+  inset: 6px;
+  gap: 6px;
+  border-radius: 21px;
+}
+.voice-ptt--big .voice-ptt-core i {
+  font-size: 38px;
+}
+.voice-ptt--big .voice-ptt-core em {
+  font-size: 18px;
+  letter-spacing: 0.06em;
+}
+.voice-ptt--big:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.voice-ptt--big.latched .voice-ptt-ring {
+  border-style: dashed;
+}
+.voice-ptt-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #93a4c4;
+  text-align: center;
+}
+.im-root.is-phone .voice-ptt.voice-ptt--big {
+  height: clamp(150px, 26vh, 200px);
+}
+.im-root.is-phone .voice-ptt--big .voice-ptt-core i {
+  font-size: 46px;
+}
+.im-root.is-phone .voice-ptt--big .voice-ptt-core em {
+  font-size: 20px;
 }
 .voice-ptt.holding .voice-ptt-ring {
   border-color: rgba(255, 120, 120, 0.7);

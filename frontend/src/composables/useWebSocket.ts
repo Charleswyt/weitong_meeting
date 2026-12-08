@@ -5,6 +5,7 @@ import type { ParticipantVo, StreamVo, MeetingStateVo, InvitedVo, TalkFloor, Tal
 import { ApiError } from '@/utils/request'
 import { useMeetingStore } from '@/store/meeting'
 import type { ChatMessageVo } from '@/api/chat'
+import type { ClassWsEvent } from '@/api/classroom'
 
 import type { components } from '@/types/api.gen'
 
@@ -36,6 +37,7 @@ export type WsEvent =
   | { type: 'title_change_request'; data: { meetingId?: number; requestId?: string; requesterName?: string; newTitle?: string } }
   | { type: 'title_change_result'; data: { meetingId?: number; approved?: boolean; title?: string } }
   | { type: 'member_renamed'; data: { meetingId?: number; participantId?: string; displayName?: string; scope?: string } }
+  | { type: 'class'; data: ClassWsEvent }
   // 未知 type 后端静默丢（`hub.go:456-462`），所以这里必须容得下没见过的帧
   | { type: string; data: null }
 
@@ -108,6 +110,7 @@ export function useWebSocket() {
   let onTitleChangeRequestCb: ((payload: { requestId: string; requesterName: string; newTitle: string }) => void) | null = null
   let onTitleChangeResultCb: ((payload: { approved: boolean; title: string }) => void) | null = null
   let onMemberRenamedCb: ((payload: { participantId: string; displayName: string }) => void) | null = null
+  let onClassCb: ((evt: ClassWsEvent) => void) | null = null
   let hasOpenedOnce = false
 
   // 状态通道的三种真实形态：连着 / 断了但在重连 / 断了且已经持续一会儿（该说"画面可能不再更新"）。
@@ -288,6 +291,11 @@ export function useWebSocket() {
           }
           break
         }
+        case 'class': {
+          const d = evt.data as ClassWsEvent | null
+          if (d?.action) onClassCb?.(d)
+          break
+        }
       }
     }
 
@@ -432,6 +440,7 @@ export function useWebSocket() {
   function onTitleChangeRequest(cb: (payload: { requestId: string; requesterName: string; newTitle: string }) => void) { onTitleChangeRequestCb = cb }
   function onTitleChangeResult(cb: (payload: { approved: boolean; title: string }) => void) { onTitleChangeResultCb = cb }
   function onMemberRenamed(cb: (payload: { participantId: string; displayName: string }) => void) { onMemberRenamedCb = cb }
+  function onClass(cb: (evt: ClassWsEvent) => void) { onClassCb = cb }
 
   onUnmounted(disconnect)
 
@@ -459,6 +468,7 @@ export function useWebSocket() {
     onInk,
     onLaser,
     onMark,
+    onClass,
     onLobby,
     onLobbyDecision,
     onTalkResult,

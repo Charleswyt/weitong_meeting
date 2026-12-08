@@ -433,6 +433,7 @@ const kindOptions = [
   { value: "", label: "全部" },
   { value: "scheduled", label: "预约" },
   { value: "interview", label: "面试" },
+  { value: "class", label: "培训课堂" },
   { value: "quick", label: "快速" },
   { value: "share", label: "共享" },
   { value: "voice", label: "语音" },

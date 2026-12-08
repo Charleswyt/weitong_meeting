@@ -16,7 +16,9 @@ from speech import DEFAULT_TERMS, align, is_backchannel
 from vault import CloudCapture, watermarked
 from server import wait_export
 import struct
+import threading
 
+import live_speech
 from live_speech import LiveSpeech, utterances
 from cryptography.exceptions import InvalidTag
 
@@ -395,6 +397,31 @@ class Features(unittest.TestCase):
         self.app.save_terms(self.host, {"terms": {"词": ["本场"]}})
         self.assertEqual(self.app.state(self.host)["terms"]["词"], ["本场"])
 
+    def test_roster_blip_keeps_caption_subscription(self):
+        r = self.roster["rooms"]["1234567890"]
+        r["tracks"].append(
+            dict(id="2", kind="microphone", participantId="bb", path="fixture/2", ready=True)
+        )
+        worker = LiveSpeech(self.app, None)
+        self.app.transcription(self.guest, True)
+        self.assertEqual(len(worker.wanted()), 1)
+        members = r["members"]
+        r["members"] = []
+        self.assertFalse(worker.wanted())
+        r["members"] = members
+        self.assertEqual(len(worker.wanted()), 1, "采样缺一拍不能把字幕订阅删掉")
+        self.assertTrue(self.app.state(self.guest)["transcription"]["enabled"])
+        r["members"] = []
+        clock = time.monotonic()
+        with patch.object(live_speech.time, "monotonic", return_value=clock):
+            worker.wanted()
+        with patch.object(
+            live_speech.time, "monotonic", return_value=clock + live_speech.VIEWER_GRACE
+        ):
+            worker.wanted()
+        r["members"] = members
+        self.assertFalse(self.app.state(self.guest)["transcription"]["enabled"])
+
     @unittest.skipUnless(os.environ.get("WT_MODELS"), "speech model fixtures")
     def test_real_speech_voice_binding_translation_and_revoke(self):
         path = Path(os.environ["WT_MODELS"])
@@ -430,19 +457,153 @@ class UtteranceCuts(unittest.TestCase):
 
         return list(utterances(Src()))
 
-    def test_emits_partial_only_after_sustained_speech(self):
-        pieces = self.read([self.frame(0)] * 4 + [self.frame(0.05)] * 30)
-        self.assertEqual(len(pieces), 2)
-        self.assertEqual(len(pieces[0][1]), 1600 * 25)
-        self.assertEqual(len(pieces[1][1]), 1600 * 5)
+    def lengths(self, pieces):
+        return [len(p[1]) // 1600 for p in pieces]
 
-    def test_closes_after_a_short_pause(self):
-        pieces = self.read([self.frame(0.05)] * 6 + [self.frame(0)] * 5)
-        self.assertEqual(len(pieces), 1)
-        self.assertEqual(len(pieces[0][1]), 1600 * 11)
+    def test_closes_after_a_real_pause_and_trims_the_tail(self):
+        pieces = self.read([self.frame(0.05)] * 6 + [self.frame(0)] * 6)
+        # 6 帧有声 + 句尾只留 2 帧静音
+        self.assertEqual(self.lengths(pieces), [8])
+
+    def test_keeps_pre_roll_so_the_first_word_is_not_clipped(self):
+        pieces = self.read([self.frame(0)] * 4 + [self.frame(0.05)] * 10 + [self.frame(0)] * 6)
+        # 起头 3 帧气口 + 10 帧有声 + 2 帧句尾
+        self.assertEqual(self.lengths(pieces), [15])
+
+    def test_a_short_pause_inside_a_sentence_does_not_cut(self):
+        pieces = self.read(
+            [self.frame(0.05)] * 8 + [self.frame(0)] * 3 + [self.frame(0.05)] * 8 + [self.frame(0)] * 6
+        )
+        self.assertEqual(self.lengths(pieces), [8 + 3 + 8 + 2])
+
+    def test_a_long_sentence_is_cut_at_a_clause_pause(self):
+        pieces = self.read(
+            [self.frame(0.05)] * 32 + [self.frame(0)] * 3 + [self.frame(0.05)] * 5 + [self.frame(0)] * 6
+        )
+        # 前半句在 300ms 子句停顿处收束（句尾留 2 帧）；后半句带着 3 帧起头气口
+        self.assertEqual(self.lengths(pieces), [32 + 2, 3 + 5 + 2])
+
+    def test_hard_cut_falls_back_to_the_quietest_frame_not_mid_word(self):
+        frames = [self.frame(0.05)] * 90
+        frames[70] = self.frame(0.02)  # 连续说话中最轻的一帧
+        pieces = self.read(frames)
+        # 80 帧时强制切：回退到最近 1.5s 里最安静的第 70 帧，余下接着算下一段
+        self.assertEqual(self.lengths(pieces), [71, 19])
+
+    def test_soft_voice_is_still_picked_up(self):
+        pieces = self.read([self.frame(0.007)] * 10 + [self.frame(0)] * 6)
+        self.assertEqual(self.lengths(pieces), [12])
 
     def test_drops_a_short_blip(self):
-        self.assertEqual(self.read([self.frame(0.05)] * 2 + [self.frame(0)] * 5), [])
+        self.assertEqual(self.read([self.frame(0.05)] * 2 + [self.frame(0)] * 6), [])
+
+
+class LiveSpeechPipeline(unittest.TestCase):
+    def test_slow_recognition_never_drops_audio(self):
+        import io
+        import live_speech
+
+        voiced = struct.pack("<1600h", *([1600] * 1600))
+        silent = struct.pack("<1600h", *([0] * 1600))
+        sentence = voiced * 8 + silent * 6
+        audio = sentence * 4
+
+        class Proc:
+            stdout = io.BytesIO(audio)
+
+            def poll(self):
+                return 0
+
+            def wait(self):
+                return 0
+
+            def kill(self):
+                pass
+
+        class Media:
+            socket_timeout = "-timeout"
+
+            def media_uri(self, path):
+                return path
+
+        seen = []
+
+        class App:
+            def caption_pcm(self, speaker, pcm, nonce, language, at, wait=2):
+                time.sleep(0.2)  # 识别比说话慢：后面的片段会在队列里积压
+                seen.append(len(pcm))
+                return {"id": 1}
+
+        worker = LiveSpeech(App(), Media())
+        with patch.object(live_speech.subprocess, "Popen", return_value=Proc()):
+            worker.start(("m", "p", "t", "path"), {"uid": 1})
+            _proc, _cancelled, thread = worker.active[("m", "p", "t", "path")]
+            thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        # 首句 8 帧有声 + 2 帧句尾；后三句各多 3 帧起头气口（13 帧）。
+        # 积压时允许合并成更少的几段，但总量一帧都不能少
+        self.assertEqual(sum(seen), (10 + 13 * 3) * 1600)
+        self.assertLessEqual(len(seen), 4)
+        self.assertLess(len(seen), 4, "识别慢时积压的片段应被合并解码，而不是逐段排队")
+
+    def test_status_blips_do_not_stop_running_streams(self):
+        class Proc:
+            def __init__(self):
+                self.terminated = False
+
+            def poll(self):
+                return 0 if self.terminated else None
+
+            def terminate(self):
+                self.terminated = True
+
+        class Alive:
+            def is_alive(self):
+                return True
+
+        key = ("m", "p", "t", "path")
+        speaker = {"uid": 1}
+        worker = LiveSpeech(None, None)
+        proc = Proc()
+        worker.active[key] = (proc, threading.Event(), Alive())
+        clock = 1000.0
+        with patch.object(live_speech.time, "monotonic", return_value=clock):
+            worker.reconcile({})
+        self.assertFalse(proc.terminated, "麦克风缺席一拍不能立刻停拉流")
+        with patch.object(live_speech.time, "monotonic", return_value=clock + 1):
+            worker.reconcile({key: speaker})
+        with patch.object(
+            live_speech.time, "monotonic", return_value=clock + live_speech.TRACK_GRACE
+        ):
+            worker.reconcile({})
+        self.assertFalse(proc.terminated, "重新出现后缺席计时应清零")
+        with patch.object(
+            live_speech.time, "monotonic", return_value=clock + 2 * live_speech.TRACK_GRACE + 1
+        ):
+            worker.reconcile({})
+        self.assertTrue(proc.terminated)
+
+        proc = Proc()
+        worker = LiveSpeech(None, None)
+        worker.active[key] = (proc, threading.Event(), Alive())
+        calls = []
+
+        def flaky():
+            calls.append(1)
+            if len(calls) >= 3:
+                worker.stop.set()
+            raise RuntimeError("在会状态暂不可用")
+
+        worker.wanted = flaky
+        worker.app = type("A", (), {"finish_minutes": lambda self: None})()
+        with patch.object(worker.stop, "wait", return_value=None):
+            reconciled = []
+            original = worker.reconcile
+            worker.reconcile = lambda wanted, force=False: reconciled.append(force) or original(
+                wanted, force
+            )
+            worker.run()
+        self.assertEqual(reconciled, [True], "状态取不到时不应在中途全停，只在退出时收尾")
 
 
 if __name__ == "__main__":

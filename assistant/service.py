@@ -438,8 +438,8 @@ class App:
         return {"bound": True}
 
     @contextlib.contextmanager
-    def slot(self):
-        need(self.inference.acquire(timeout=2), 429, "语音服务繁忙，请重试")
+    def slot(self, wait=2):
+        need(self.inference.acquire(timeout=wait), 429, "语音服务繁忙，请重试")
         try:
             yield
         finally:
@@ -468,11 +468,11 @@ class App:
                 }  # The cloud already reads this published microphone.
         return self.caption_pcm(a, samples(blob), nonce, language, time.time())
 
-    def caption_pcm(self, a, pcm, nonce, language, at):
+    def caption_pcm(self, a, pcm, nonce, language, at, wait=2):
         mid, uid = a["id"], a["uid"]
         if float(np.sqrt(np.mean(pcm**2))) < 0.0015:
             return {"id": None}
-        with self.slot():
+        with self.slot(wait):
             raw, lang = self.models.hear(pcm, language)
             if not raw or is_backchannel(raw):
                 return {"id": None}

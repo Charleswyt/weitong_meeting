@@ -791,7 +791,11 @@ import {
 } from "vue";
 import { ElMessage } from "element-plus";
 import { ApiError, assetUrl } from "@/utils/request";
-import { getSpeakerVolume, setSpeakerVolume } from "@/utils/audioRouting";
+import {
+  getSpeakerVolume,
+  pickPreferredSpeakerId,
+  setSpeakerVolume,
+} from "@/utils/audioRouting";
 import { useMediaSettings } from "@/composables/useMediaSettings";
 import { useUserStore } from "@/store/user";
 import { useMeetingStore } from "@/store/meeting";
@@ -1760,6 +1764,35 @@ function stopSpeakerTest() {
   speakerTestRemain.value = 20;
 }
 
+// 测试音要和会议里用同一只扬声器：点名了就用点名的；选「默认」时与会中一样自动挑本机有效口，
+// 而不是让浏览器走系统默认（那可能是没有喇叭的 HDMI）。
+async function routeTestAudio(el: HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) {
+  if (typeof el.setSinkId !== "function") return;
+  const list = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+  const sink = pickPreferredSpeakerId(list, form.speakerDeviceId).deviceId;
+  try {
+    await el.setSinkId(sink);
+  } catch {
+    // 降级到系统默认输出
+  }
+}
+
+// 测试进行中换了设备：立刻切过去，不用先停再点。
+watch(
+  () => form.speakerDeviceId,
+  () => {
+    if (speakerTestAudio) void routeTestAudio(speakerTestAudio);
+  },
+);
+watch(
+  () => form.microphoneDeviceId,
+  async () => {
+    if (hydrating || !micTesting.value) return;
+    stopMicTest();
+    await toggleMicTest();
+  },
+);
+
 /**
  * 20 秒温暖电钢琴卡农风测试曲（D 大调，120 BPM，10 小节 = 20s）：
  * 零外链依赖，支持 setSinkId 精准路由到所选扬声器，并实时响应音频音量滑块。
@@ -1963,13 +1996,7 @@ async function toggleSpeakerTest() {
     const sinkEl = audio as HTMLAudioElement & {
       setSinkId?: (id: string) => Promise<void>;
     };
-    if (form.speakerDeviceId && typeof sinkEl.setSinkId === "function") {
-      try {
-        await sinkEl.setSinkId(form.speakerDeviceId);
-      } catch {
-        // 降级到系统默认输出
-      }
-    }
+    await routeTestAudio(sinkEl);
 
     await audio.play().catch(() => undefined);
 
