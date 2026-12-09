@@ -117,4 +117,6 @@ type UserVo struct {
 	LastLoginAt       string `json:"lastLoginAt,omitempty"`
 	LastLoginIp       string `json:"lastLoginIp,omitempty"`
 	LastLoginLocation string `json:"lastLoginLocation,omitempty"`
+	// 面试账号绑定的会议室号；有值表示只能进这一场，其余功能不可用。
+	InterviewMeetingNo string `json:"interviewMeetingNo,omitempty"`
 }

@@ -263,6 +263,10 @@ components:
         accountTypeName: { type: string, description: 由字典翻出的中文标签, x-source: auth.go:57 }
         positionCode: { type: string, x-source: auth.go:58 }
         positionName: { type: string, x-source: auth.go:59 }
+        interviewMeetingNo:
+          type: string
+          description: 面试账号绑定的会议室号；有值表示只能进这一场，其余功能不可用
+          x-source: auth.go UserVo.InterviewMeetingNo
 
     # ---- /users ----
     AvatarData:
@@ -674,6 +678,16 @@ components:
         initialMedia: { $ref: '#/components/schemas/InitialMediaVo', x-source: meeting.go:399,438 }
         kind: { type: string, description: 'quick/scheduled/share/voice', x-source: meeting.go }
         waiting: { type: boolean, description: true=这场会开了 allowWaiting 且主持人不在场，本端**没有真的加入三方**，其余字段不可信, x-source: meeting.go:400 }
+        interviewTimer:
+          type: object
+          description: 面试账号成功入会后的本轮计时；非面试账号省略
+          properties:
+            slotMinutes: { type: integer }
+            overtimePolicy: { type: string, description: remind|force }
+            startedAtMs: { type: integer, format: int64 }
+            endsAtMs: { type: integer, format: int64 }
+            remainingSec: { type: integer }
+            overtime: { type: boolean }
 
     PublicationCreateData:
       type: object

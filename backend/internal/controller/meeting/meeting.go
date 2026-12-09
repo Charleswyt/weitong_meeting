@@ -178,6 +178,10 @@ func (c *Controller) CreateInterview(r *ghttp.Request) {
 		return
 	}
 	userId := service.GetUserIdFromCtx(r.Context())
+	if err := service.RejectInterviewCandidateFeatures(userId); err != nil {
+		response.Fail(r, errs.BizMessage(err))
+		return
+	}
 	cu := c.callerOf(r)
 	res, err := c.meetingSvc.CreateInterviewRoom(r.Context(), userId, cu.Account, &req)
 	if err != nil {
@@ -286,6 +290,10 @@ func (c *Controller) Schedule(r *ghttp.Request) {
 		return
 	}
 	userId := service.GetUserIdFromCtx(r.Context())
+	if err := service.RejectInterviewCandidateFeatures(userId); err != nil {
+		response.Fail(r, errs.BizMessage(err))
+		return
+	}
 	user, err := c.authSvc.GetMe(r.Context(), userId)
 	if err != nil {
 		response.FailSystem(r, "请求处理失败", err)
@@ -322,6 +330,10 @@ func (c *Controller) QuickStart(r *ghttp.Request) {
 		return
 	}
 	userId := service.GetUserIdFromCtx(r.Context())
+	if err := service.RejectInterviewCandidateFeatures(userId); err != nil {
+		response.Fail(r, errs.BizMessage(err))
+		return
+	}
 	user, err := c.authSvc.GetMe(r.Context(), userId)
 	if err != nil {
 		response.FailSystem(r, "请求处理失败", err)
@@ -416,6 +428,14 @@ func (c *Controller) Precheck(r *ghttp.Request) {
 		return
 	}
 	userId := service.GetUserIdFromCtx(ctx)
+	if err := service.EnsureInterviewMeetingBound(ctx, userId, local, externalNo); err != nil {
+		message := "该面试账号只能进入指定的面试会议室"
+		if msg := errs.BizMessage(err); msg != "" {
+			message = msg
+		}
+		response.Ok(r, v1.MeetingPrecheckRes{Joinable: false, Message: message})
+		return
+	}
 	bearer, err := c.authSvc.GetThirdPartyToken(ctx, userId)
 	if err != nil {
 		response.FailSystem(r, "获取三方令牌失败", err)
@@ -448,7 +468,8 @@ func (c *Controller) Precheck(r *ghttp.Request) {
 		response.Ok(r, v1.MeetingPrecheckRes{Joinable: false, Message: "会议已结束"})
 		return
 	}
-	if local != nil {
+	cu := c.callerOf(r)
+	if local != nil && !service.CanManage(local, cu.UserId, cu.Account) {
 		if err := service.CheckJoinNotTooEarly(local, gtime.Now().Time); err != nil {
 			message := "会议尚未开始，请稍后再进入"
 			if msg := errs.BizMessage(err); msg != "" {
@@ -460,7 +481,6 @@ func (c *Controller) Precheck(r *ghttp.Request) {
 	}
 	requiresPassword := false
 	if local != nil && local.MeetingPassword != "" {
-		cu := c.callerOf(r)
 		if !service.CanManage(local, cu.UserId, cu.Account) {
 			requiresPassword = true
 		}
@@ -501,9 +521,24 @@ func (c *Controller) Join(r *ghttp.Request) {
 		return
 	}
 
-	if err := service.CheckJoinNotTooEarly(local, gtime.Now().Time); err != nil {
-		response.FailSystem(r, "校验入会时间", err)
+	if err := service.EnsureInterviewMeetingBound(r.Context(), userId, local, externalNo); err != nil {
+		if msg := errs.BizMessage(err); msg != "" {
+			response.Fail(r, msg)
+			return
+		}
+		response.Fail(r, "该面试账号只能进入指定的面试会议室")
 		return
+	}
+	// 主持人（含面试场）可随时入会；候选人仍受提前入会窗口限制。
+	if local == nil || !service.CanManage(local, userId, user.ThirdPartyAccount) {
+		if err := service.CheckJoinNotTooEarly(local, gtime.Now().Time); err != nil {
+			if msg := errs.BizMessage(err); msg != "" {
+				response.Fail(r, msg)
+				return
+			}
+			response.Fail(r, "会议尚未开始，请稍后再进入")
+			return
+		}
 	}
 	displayName := req.DisplayName
 	if displayName == "" {
@@ -522,13 +557,23 @@ func (c *Controller) Join(r *ghttp.Request) {
 	}
 	// 第 10 项：开了等候室后，非主持人必须由主持人逐个放行才进三方。
 	// 三方没有准入接口；未放行前不进三方、不占名额。主持人自己不受拦。
+	// 面试账号：点名放行发通行证；首次成功入会才扣次；本轮内异常退出可跳过等候室重进。
 	if local != nil && local.AllowWaiting == 1 && !service.CanManage(local, userId, user.ThirdPartyAccount) {
 		roomKey := c.registry.RoomKey(local.Id, externalNo)
 		if websocket.DefaultHub.IsLobbyRejected(roomKey, userId) {
 			response.Fail(r, "主持人未同意你进入这场会议")
 			return
 		}
-		if !websocket.DefaultHub.IsLobbyAdmitted(roomKey, userId) {
+		if !websocket.DefaultHub.IsLobbyAdmitted(roomKey, userId) &&
+			!service.InterviewMayReenter(r.Context(), userId, local.Id, local.Status) {
+			if err := service.InterviewLobbyBlocked(r.Context(), userId); err != nil {
+				if msg := errs.BizMessage(err); msg != "" {
+					response.Fail(r, msg)
+					return
+				}
+				response.Fail(r, "可开会次数已用完")
+				return
+			}
 			websocket.DefaultHub.UpsertLobby(roomKey, userId, displayName)
 			response.Ok(r, v1.MeetingJoinRes{
 				MeetingId:    roomKey,
@@ -547,7 +592,6 @@ func (c *Controller) Join(r *ghttp.Request) {
 		preLocalId = local.Id
 	}
 	var onlineUserIds []int64
-	wasAlreadyInRoom := false
 	if preKey := c.registry.RoomKey(preLocalId, externalNo); preKey != 0 {
 		if existingRoom, ok := c.registry.Room(preKey); ok {
 			if override := existingRoom.GetDisplayNameOverride(userId); override != "" {
@@ -556,9 +600,6 @@ func (c *Controller) Join(r *ghttp.Request) {
 			for _, sess := range existingRoom.SessionsSnapshot() {
 				if sess == nil {
 					continue
-				}
-				if sess.UserId == userId {
-					wasAlreadyInRoom = true
 				}
 				onlineUserIds = append(onlineUserIds, sess.UserId)
 			}
@@ -647,11 +688,19 @@ func (c *Controller) Join(r *ghttp.Request) {
 		EndpointType:     endpointType,
 		JoinedAt:         gtime.Now().Time,
 	})
+	// 面试：已放行后的首次成功入会才扣配额并启动本轮计时；本轮重进不扣。
+	service.ConsumeInterviewJoinQuota(r.Context(), userId)
+	interviewTimer := service.LoadInterviewTimer(r.Context(), userId)
+	if interviewTimer != nil && interviewTimer.Overtime && interviewTimer.OvertimePolicy == service.InterviewOvertimeForce {
+		// 已超时且强制退出：不允许再进，清本轮态。
+		c.registry.Leave(roomKey, userId)
+		_ = c.adapter.LeaveMeeting(r.Context(), result.ParticipantToken)
+		service.ClearInterviewJoinSession(r.Context(), userId)
+		response.Fail(r, "本轮面试时长已用完")
+		return
+	}
 	// 话权开麦门控只对语音会生效；此处写入 kind，避免视频会误中半双工。
 	websocket.DefaultHub.SetLaunchKind(roomKey, kind)
-	if !wasAlreadyInRoom {
-		service.RecordInterviewJoinUsage(r.Context(), userId)
-	}
 	if room, ok := c.registry.Room(roomKey); ok {
 		if ct := room.GetCustomTitle(); ct != "" {
 			title = ct
@@ -667,13 +716,14 @@ func (c *Controller) Join(r *ghttp.Request) {
 	websocket.DefaultHub.ClearLobbyUser(roomKey, userId)
 
 	response.Ok(r, v1.MeetingJoinRes{
-		MeetingId:     roomKey,
-		MeetingNo:     externalNo,
-		ParticipantId: result.ParticipantId,
-		Title:         title,
-		Status:        status,
-		InitialMedia:  initial,
-		Kind:          kind,
+		MeetingId:      roomKey,
+		MeetingNo:      externalNo,
+		ParticipantId:  result.ParticipantId,
+		Title:          title,
+		Status:         status,
+		InitialMedia:   initial,
+		Kind:           kind,
+		InterviewTimer: interviewTimer,
 	})
 }
 
@@ -728,6 +778,10 @@ func isAlreadyGoneUpstream(err error) bool {
 
 // stopParticipantPublications 停掉某参会者当前仍活跃的全部发布并解绑 WHIP 会话。
 func (c *Controller) stopParticipantPublications(r *ghttp.Request, meetingId int64, sess *session.Session) {
+	c.stopParticipantPublicationsCtx(r.Context(), meetingId, sess)
+}
+
+func (c *Controller) stopParticipantPublicationsCtx(ctx context.Context, meetingId int64, sess *session.Session) {
 	room, ok := c.registry.Room(meetingId)
 	if !ok {
 		return
@@ -740,8 +794,8 @@ func (c *Controller) stopParticipantPublications(r *ghttp.Request, meetingId int
 		if pub.ParticipantId != sess.ParticipantId || pub.Status == "stopped" || pub.Status == "failed" {
 			continue
 		}
-		if _, err := c.adapter.StopPublication(r.Context(), sess.ParticipantToken, pub.PublicationId); err != nil {
-			glog.Warningf(r.Context(), "离会清理发布 %s 失败: %v", pub.PublicationId, err)
+		if _, err := c.adapter.StopPublication(ctx, sess.ParticipantToken, pub.PublicationId); err != nil {
+			glog.Warningf(ctx, "离会清理发布 %s 失败: %v", pub.PublicationId, err)
 		}
 		room.UnbindWhip(pub.PublicationId)
 	}

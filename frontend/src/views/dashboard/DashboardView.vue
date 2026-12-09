@@ -4,9 +4,12 @@
     <section class="m-app-actions" aria-label="快捷入口">
       <button type="button" class="m-app-key" @click="showJoinDialog = true">
         <span class="m-app-key-ic is-blue"><i class="ri-add-box-fill" /></span>
-        <span class="m-app-key-txt">加入会议</span>
+        <span class="m-app-key-txt">{{
+          interviewOnly ? "进入面试" : "加入会议"
+        }}</span>
       </button>
       <button
+        v-if="!interviewOnly"
         type="button"
         class="m-app-key"
         :disabled="starting"
@@ -19,13 +22,19 @@
           starting ? "启动中" : "快速会议"
         }}</span>
       </button>
-      <button type="button" class="m-app-key" @click="openSchedule">
+      <button
+        v-if="!interviewOnly"
+        type="button"
+        class="m-app-key"
+        @click="openSchedule"
+      >
         <span class="m-app-key-ic is-green"
           ><i class="ri-calendar-event-fill"
         /></span>
         <span class="m-app-key-txt">预定会议</span>
       </button>
       <button
+        v-if="!interviewOnly"
         type="button"
         class="m-app-key"
         :disabled="starting"
@@ -38,7 +47,7 @@
       </button>
     </section>
 
-    <div class="m-app-subbar">
+    <div v-if="!interviewOnly" class="m-app-subbar">
       <button
         type="button"
         class="m-app-pill"
@@ -222,6 +231,7 @@
 
       <section class="home-launch" aria-label="会议入口">
         <button
+          v-if="!interviewOnly"
           class="launch-item"
           type="button"
           :disabled="starting"
@@ -243,10 +253,17 @@
           <span class="launch-orb launch-orb--cyan">
             <i class="ri-user-add-fill" />
           </span>
-          <span class="launch-label">加入会议</span>
+          <span class="launch-label">{{
+            interviewOnly ? "进入面试" : "加入会议"
+          }}</span>
         </button>
 
-        <button class="launch-item" type="button" @click="openSchedule">
+        <button
+          v-if="!interviewOnly"
+          class="launch-item"
+          type="button"
+          @click="openSchedule"
+        >
           <span class="launch-orb launch-orb--green">
             <i class="ri-calendar-check-fill" />
           </span>
@@ -254,6 +271,7 @@
         </button>
 
         <button
+          v-if="!interviewOnly"
           class="launch-item"
           type="button"
           :disabled="starting"
@@ -267,6 +285,7 @@
         </button>
 
         <button
+          v-if="!interviewOnly"
           class="launch-item"
           type="button"
           title="查看未来一个月的会议日程"
@@ -284,41 +303,46 @@
     </header>
 
     <div class="home-secondary">
-      <button
-        class="sec-link"
-        type="button"
-        :disabled="starting"
-        @click="startVoice"
-      >
-        <i class="ri-mic-line" />
-        <span>语音对讲</span>
-      </button>
-      <span class="sec-dot" aria-hidden="true" />
-      <button
-        class="sec-link"
-        type="button"
-        @click="openInterview"
-      >
-        <i class="ri-user-voice-line" />
-        <span>面试工坊</span>
-      </button>
-      <span class="sec-dot" aria-hidden="true" />
-      <button class="sec-link" type="button" @click="openClassroom">
-        <i class="ri-graduation-cap-line" />
-        <span>培训课堂</span>
-      </button>
+      <template v-if="!interviewOnly">
+        <button
+          class="sec-link"
+          type="button"
+          :disabled="starting"
+          @click="startVoice"
+        >
+          <i class="ri-mic-line" />
+          <span>语音对讲</span>
+        </button>
+        <span class="sec-dot" aria-hidden="true" />
+        <button
+          class="sec-link"
+          type="button"
+          @click="openInterview"
+        >
+          <i class="ri-user-voice-line" />
+          <span>面试工坊</span>
+        </button>
+        <span class="sec-dot" aria-hidden="true" />
+        <button class="sec-link" type="button" @click="openClassroom">
+          <i class="ri-graduation-cap-line" />
+          <span>培训课堂</span>
+        </button>
+      </template>
       <form class="sec-join" @submit.prevent="handleInlineJoin">
         <i class="sec-join-ic ri-hashtag" aria-hidden="true" />
         <input
           v-model="joinNumber"
           class="sec-join-input"
-          placeholder="会议号 / 粘贴邀请信息"
+          :readonly="interviewOnly"
+          :placeholder="
+            interviewOnly ? '指定面试会议室' : '会议号 / 粘贴邀请信息'
+          "
           aria-label="会议号"
           @input="onJoinInput"
           @paste="onJoinPaste"
         />
         <button class="sec-join-btn" type="submit" :disabled="!canInlineJoin">
-          加入
+          {{ interviewOnly ? "进入" : "加入" }}
         </button>
       </form>
     </div>
@@ -557,10 +581,17 @@ import {
 } from "@/utils/startMeeting";
 import { formatMeetingNo } from "@/utils/meetingNo";
 import { fetchGeoWeather, type GeoWeather } from "@/utils/geoWeather";
+import {
+  interviewMeetingNoOf,
+  isInterviewCandidate,
+} from "@/utils/interviewCandidate";
+import { useUserStore } from "@/store/user";
 
 const router = useRouter();
 const { isPhone } = useViewport();
 const meetingStore = useMeetingStore();
+const userStore = useUserStore();
+const interviewOnly = computed(() => isInterviewCandidate(userStore.userInfo));
 const allMeetings = ref<MeetingVo[]>([]);
 const upcomingMonthMeetings = ref<MeetingVo[]>([]);
 const loading = ref(false);
@@ -599,6 +630,11 @@ const canInlineJoin = computed(() =>
 );
 
 function applyJoinField(raw: string) {
+  const locked = interviewMeetingNoOf(userStore.userInfo);
+  if (locked) {
+    joinNumber.value = locked.slice(0, 12);
+    return;
+  }
   const parsed = parseMeetingNoFromText(raw);
   joinNumber.value = (parsed || raw.replace(/\D/g, "")).slice(0, 12);
 }
@@ -608,6 +644,10 @@ function onJoinInput() {
 }
 
 function onJoinPaste(e: ClipboardEvent) {
+  if (interviewOnly.value) {
+    e.preventDefault();
+    return;
+  }
   const text = e.clipboardData?.getData("text") || "";
   if (!text || text.length < 6) return;
   if (/会议|http|卫通|#/.test(text) || text.length > 16) {
@@ -1093,6 +1133,11 @@ function onNetworkOnline() {
 
 onMounted(() => {
   getDict(DICT.meetingStatus);
+  const lockedNo = interviewMeetingNoOf(userStore.userInfo);
+  if (lockedNo) {
+    joinNumber.value = lockedNo;
+    showJoinDialog.value = true;
+  }
   void load().finally(() => scheduleStatusPoll());
   document.addEventListener("visibilitychange", onHomeVisibilityChange);
   window.addEventListener("online", onNetworkOnline);

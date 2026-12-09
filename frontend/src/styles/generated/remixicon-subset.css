@@ -3,7 +3,12 @@
   src: url('../../../node_modules/remixicon/fonts/remixicon.woff2') format('woff2');
   font-display: swap;
 }
-.ri{display:inline-block;font-family:remixicon!important;font-style:normal;font-weight:normal;font-variant:normal;text-transform:none;line-height:1;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+[class^="ri-"], [class*=" ri-"] {
+  font-family: 'remixicon' !important;
+  font-style: normal;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
 .ri-add-box-fill:before { content: "\ea0e"; }
 .ri-add-circle-line:before { content: "\ea11"; }
 .ri-add-line:before { content: "\ea13"; }
@@ -12,6 +17,7 @@
 .ri-arrow-down-line:before { content: "\ea4c"; }
 .ri-arrow-down-s-line:before { content: "\ea4e"; }
 .ri-arrow-go-back-line:before { content: "\ea58"; }
+.ri-arrow-left-s-line:before { content: "\ea64"; }
 .ri-arrow-right-s-line:before { content: "\ea6e"; }
 .ri-arrow-right-up-line:before { content: "\ea70"; }
 .ri-arrow-up-line:before { content: "\ea76"; }
@@ -21,6 +27,8 @@
 .ri-bar-chart-2-line:before { content: "\ea96"; }
 .ri-bar-chart-box-line:before { content: "\ea98"; }
 .ri-book-2-line:before { content: "\ead3"; }
+.ri-book-open-line:before { content: "\eadb"; }
+.ri-bookmark-line:before { content: "\eae5"; }
 .ri-broadcast-line:before { content: "\eaf9"; }
 .ri-building-line:before { content: "\eb0f"; }
 .ri-calendar-2-line:before { content: "\eb21"; }
@@ -35,11 +43,14 @@
 .ri-camera-off-line:before { content: "\eb33"; }
 .ri-camera-switch-line:before { content: "\eb35"; }
 .ri-chat-3-line:before { content: "\eb51"; }
+.ri-chat-check-line:before { content: "\eb55"; }
 .ri-chat-quote-line:before { content: "\eb6b"; }
 .ri-chat-smile-2-line:before { content: "\eb6f"; }
 .ri-chat-voice-line:before { content: "\eb77"; }
+.ri-check-double-line:before { content: "\eb79"; }
 .ri-check-line:before { content: "\eb7b"; }
 .ri-checkbox-blank-line:before { content: "\eb7f"; }
+.ri-checkbox-circle-fill:before { content: "\eb80"; }
 .ri-checkbox-circle-line:before { content: "\eb81"; }
 .ri-clapperboard-line:before { content: "\eb8f"; }
 .ri-clipboard-line:before { content: "\eb91"; }
@@ -59,6 +70,7 @@
 .ri-download-line:before { content: "\ec5a"; }
 .ri-draggable:before { content: "\f38f"; }
 .ri-edit-2-line:before { content: "\ec80"; }
+.ri-edit-box-line:before { content: "\ec82"; }
 .ri-edit-line:before { content: "\ec86"; }
 .ri-emotion-happy-line:before { content: "\ec8d"; }
 .ri-eraser-line:before { content: "\ec9f"; }
@@ -85,7 +97,10 @@
 .ri-fullscreen-exit-line:before { content: "\ed9a"; }
 .ri-fullscreen-line:before { content: "\ed9c"; }
 .ri-global-line:before { content: "\edcf"; }
+.ri-graduation-cap-line:before { content: "\f333"; }
 .ri-group-line:before { content: "\ede3"; }
+.ri-hand:before { content: "\f444"; }
+.ri-hand-heart-line:before { content: "\edf3"; }
 .ri-hard-drive-2-line:before { content: "\edf9"; }
 .ri-hashtag:before { content: "\edfc"; }
 .ri-headphone-line:before { content: "\ee05"; }
@@ -98,6 +113,7 @@
 .ri-layout-column-line:before { content: "\ee8d"; }
 .ri-layout-grid-line:before { content: "\ee90"; }
 .ri-layout-row-line:before { content: "\ee9d"; }
+.ri-list-ordered:before { content: "\eebb"; }
 .ri-loader-4-line:before { content: "\eec6"; }
 .ri-lock-2-line:before { content: "\eecc"; }
 .ri-lock-password-line:before { content: "\eed0"; }
@@ -156,6 +172,8 @@
 .ri-subtract-line:before { content: "\f1af"; }
 .ri-sun-cloudy-line:before { content: "\f1bb"; }
 .ri-sun-line:before { content: "\f1bf"; }
+.ri-task-line:before { content: "\f1e8"; }
+.ri-team-line:before { content: "\f1ee"; }
 .ri-text:before { content: "\f201"; }
 .ri-thumb-up-fill:before { content: "\f206"; }
 .ri-thumb-up-line:before { content: "\f207"; }
@@ -168,17 +186,21 @@
 .ri-user-3-line:before { content: "\f256"; }
 .ri-user-add-fill:before { content: "\f25d"; }
 .ri-user-add-line:before { content: "\f25e"; }
+.ri-user-follow-line:before { content: "\f261"; }
 .ri-user-line:before { content: "\f264"; }
 .ri-user-received-line:before { content: "\f26a"; }
+.ri-user-search-line:before { content: "\f26c"; }
 .ri-user-settings-line:before { content: "\f26e"; }
 .ri-user-shared-line:before { content: "\f272"; }
 .ri-user-smile-line:before { content: "\f274"; }
+.ri-user-star-line:before { content: "\f276"; }
 .ri-user-unfollow-line:before { content: "\f278"; }
 .ri-user-voice-line:before { content: "\f27a"; }
 .ri-video-add-line:before { content: "\f27c"; }
 .ri-video-chat-line:before { content: "\f27e"; }
 .ri-video-download-line:before { content: "\f280"; }
 .ri-video-off-line:before { content: "\f51b"; }
+.ri-video-on-line:before { content: "\f51d"; }
 .ri-vidicon-line:before { content: "\f288"; }
 .ri-volume-mute-line:before { content: "\f29e"; }
 .ri-volume-up-line:before { content: "\f2a2"; }

@@ -251,7 +251,7 @@ func (c *Controller) EmailLogin(r *ghttp.Request) {
 
 func (c *Controller) userVoFromEntity(ctx context.Context, u *entity.SysUser) v1.UserVo {
 	audit := service.GetLoginAudit(ctx, u.Id)
-	return v1.UserVo{
+	vo := v1.UserVo{
 		Id:                u.Id,
 		Username:          u.Username,
 		DisplayName:       u.DisplayName,
@@ -264,4 +264,8 @@ func (c *Controller) userVoFromEntity(ctx context.Context, u *entity.SysUser) v1
 		LastLoginIp:       audit.LastLoginIp,
 		LastLoginLocation: audit.LastLoginLocation,
 	}
+	if profile := service.LoadInterviewAccountProfile(ctx, u.Id); profile != nil {
+		vo.InterviewMeetingNo = profile.MeetingNo
+	}
+	return vo
 }

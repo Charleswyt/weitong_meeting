@@ -320,15 +320,22 @@ import LegalDocDialog from "@/components/dialogs/LegalDocDialog.vue";
 import VersionDialog from "@/components/dialogs/VersionDialog.vue";
 import {
   peekPendingJoin,
+  preJoinPathByNumber,
   rememberPendingJoin,
   resolvePostLoginPath,
 } from "@/utils/joinFlow";
+import { interviewMeetingNoOf } from "@/utils/interviewCandidate";
 import { copyText, readClipboardText } from "@/utils/clipboard";
 
 const router = useRouter();
 const route = useRoute();
+const userStore = useUserStore();
 function afterLogin() {
-  return resolvePostLoginPath(route.query.meeting);
+  const dest = resolvePostLoginPath(route.query.meeting);
+  if (dest !== "/") return dest;
+  const no = interviewMeetingNoOf(userStore.userInfo);
+  if (no) return preJoinPathByNumber(no);
+  return "/";
 }
 
 /** 登录页只读一次剪贴板（需用户手势）；能解析出会议号就记入 pending，登录后自动进预检。 */
@@ -345,7 +352,6 @@ function onLoginInteractOnce() {
   void absorbClipboardJoinOnce();
 }
 
-const userStore = useUserStore();
 const appStore = useAppStore();
 const loading = ref(false);
 /** 首屏入场动画；挂载后关掉，切换登录方式时字段不再重播动画 */

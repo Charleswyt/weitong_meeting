@@ -18,7 +18,7 @@
             <h3>
               {{
                 createdResult
-                  ? "面试工坊已创建"
+                  ? resultHeading
                   : isEdit
                     ? "修改面试"
                     : "创建面试"
@@ -42,7 +42,7 @@
               <div class="iv-sum-title">{{ createdResult.title }}</div>
               <div class="iv-sum-meta">
                 <span
-                  ><i class="ri-hashtag" />会议号：<strong>{{
+                  ><i class="ri-hashtag" /><strong>{{
                     formatMeetingNo(createdResult.meetingNo) || "待同步"
                   }}</strong></span
                 >
@@ -67,6 +67,7 @@
                   <th>面试者</th>
                   <th>登录用户名</th>
                   <th>登录密码</th>
+                  <th>面试时长</th>
                   <th>可开会次数</th>
                   <th>截止有效期</th>
                   <th class="iv-col-act">操作</th>
@@ -77,6 +78,7 @@
                   <td class="iv-td-name">{{ acc.candidateName }}</td>
                   <td class="iv-td-mono">{{ acc.username }}</td>
                   <td class="iv-td-mono">{{ acc.password }}</td>
+                  <td class="iv-td-mono">{{ acc.slotMinutes || "—" }} 分</td>
                   <td class="iv-td-mono">{{ acc.maxJoins }} 次</td>
                   <td class="iv-td-mono">{{ acc.expiresAt }}</td>
                   <td class="iv-col-act">
@@ -98,12 +100,7 @@
         <div v-else class="schedule-body iv-body">
           <div class="form-group-modal">
             <label>会议名称 <span class="required">*</span></label>
-            <input
-              v-model="form.title"
-              type="text"
-              maxlength="64"
-              placeholder="例如：前端研发工程师一面"
-            />
+            <input v-model="form.title" type="text" maxlength="64" />
           </div>
 
           <div class="form-row-2">
@@ -116,75 +113,103 @@
                 value-format="YYYY-MM-DD HH:mm:ss"
                 :disabled-date="disabledPastDate"
                 :clearable="false"
-                placeholder="选择面试开始时间"
                 class="iv-picker"
               />
             </div>
             <div class="form-group-modal">
               <label>预计时长</label>
-              <select v-model.number="form.durationMinutes" class="form-select">
-                <option :value="30">30 分钟</option>
-                <option :value="45">45 分钟</option>
-                <option :value="60">1 小时</option>
-                <option :value="90">1.5 小时</option>
-                <option :value="120">2 小时</option>
-              </select>
+              <div class="iv-duration-ro">{{ totalDurationLabel }}</div>
+            </div>
+          </div>
+
+          <div class="form-group-modal">
+            <label>面试者姓名 <span class="required">*</span></label>
+            <div class="iv-add-row">
+              <input
+                ref="candidateInputEl"
+                v-model="candidateInput"
+                type="text"
+                @keydown.enter="onCandidateEnter"
+                @paste="onCandidatePaste"
+              />
+              <button type="button" class="iv-add-btn" @click="addCandidates">
+                <i class="ri-add-line" />添加
+              </button>
+              <button
+                type="button"
+                class="iv-add-btn"
+                @click="fileInputEl?.click()"
+              >
+                <i class="ri-upload-2-line" />导入
+              </button>
+              <input
+                ref="fileInputEl"
+                type="file"
+                accept=".txt,.csv,text/plain,text/csv"
+                hidden
+                @change="onImportFile"
+              />
+            </div>
+            <div v-if="form.candidates.length" class="iv-chips">
+              <span
+                v-for="(c, idx) in form.candidates"
+                :key="`${c.userId ?? 'n'}-${idx}`"
+                class="iv-chip iv-chip-slot"
+                draggable="true"
+                @dragstart="onChipDragStart(idx, $event)"
+                @dragover.prevent
+                @drop="onChipDrop(idx)"
+              >
+                <i class="ri-draggable" />
+                <span class="iv-chip-ord">{{ idx + 1 }}</span>
+                <span>{{ c.name }}</span>
+                <label class="iv-chip-slot-lab">
+                  <select
+                    v-model.number="c.slotMinutes"
+                    class="iv-chip-slot-sel"
+                    @click.stop
+                  >
+                    <option
+                      v-for="opt in slotOptions"
+                      :key="opt"
+                      :value="opt"
+                    >
+                      {{ opt }} 分
+                    </option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  class="iv-chip-del"
+                  aria-label="移除"
+                  @click="removeCandidate(idx)"
+                >
+                  <i class="ri-close-line" />
+                </button>
+              </span>
             </div>
           </div>
 
           <template v-if="!isEdit">
-            <div class="form-group-modal">
-              <label>面试者姓名 <span class="required">*</span></label>
-              <div class="iv-add-row">
-                <input
-                  ref="candidateInputEl"
-                  v-model="candidateInput"
-                  type="text"
-                  placeholder="输入姓名后回车，支持逗号 / 顿号 / 换行批量粘贴"
-                  @keydown.enter="onCandidateEnter"
-                  @paste="onCandidatePaste"
-                />
-                <button type="button" class="iv-add-btn" @click="addCandidates">
-                  <i class="ri-add-line" />添加
-                </button>
-                <button
-                  type="button"
-                  class="iv-add-btn"
-                  title="导入 .txt / .csv 名单，每行一个姓名"
-                  @click="fileInputEl?.click()"
+            <div class="form-row-2">
+              <div class="form-group-modal">
+                <label>每人默认时长</label>
+                <select
+                  v-model.number="form.slotMinutes"
+                  class="form-select"
+                  @change="onDefaultSlotChange"
                 >
-                  <i class="ri-upload-2-line" />导入
-                </button>
-                <input
-                  ref="fileInputEl"
-                  type="file"
-                  accept=".txt,.csv,text/plain,text/csv"
-                  hidden
-                  @change="onImportFile"
-                />
+                  <option v-for="opt in slotOptions" :key="opt" :value="opt">
+                    {{ opt }} 分钟
+                  </option>
+                </select>
               </div>
-              <div class="iv-add-hint">
-                登录用户名按姓名全拼自动生成（如 张三 →
-                zhangsan，重名追加序号），已添加
-                {{ form.candidates.length }} / {{ MAX_CANDIDATES }} 人
-              </div>
-              <div v-if="form.candidates.length" class="iv-chips">
-                <span
-                  v-for="(name, idx) in form.candidates"
-                  :key="`${name}-${idx}`"
-                  class="iv-chip"
-                >
-                  <i class="ri-user-3-line" />
-                  <span>{{ name }}</span>
-                  <button
-                    type="button"
-                    class="iv-chip-del"
-                    aria-label="移除"
-                    @click="removeCandidate(idx)"
-                  >
-                    <i class="ri-close-line" />
-                  </button>
-                </span>
+              <div class="form-group-modal">
+                <label>超时处理</label>
+                <select v-model="form.overtimePolicy" class="form-select">
+                  <option value="remind">超时提醒</option>
+                  <option value="force">强制退出</option>
+                </select>
               </div>
             </div>
 
@@ -196,7 +221,6 @@
                   type="number"
                   min="1"
                   max="100"
-                  placeholder="超过次数禁止登录"
                 />
               </div>
               <div class="form-group-modal">
@@ -208,33 +232,22 @@
                   value-format="YYYY-MM-DD HH:mm:ss"
                   :disabled-date="disabledPastDate"
                   :clearable="false"
-                  placeholder="选择账号过期时间"
                   class="iv-picker"
                   @change="onExpiresManual"
                 />
               </div>
             </div>
           </template>
-          <div v-else class="iv-rule-banner">
-            <i class="ri-information-line" />
-            <span
-              >修改面试主题、开始时间与时长。已发放的账号与密码不变；改期后系统会自动把账号有效期抬到新的结束时间之后。</span
-            >
-          </div>
-
-          <div v-if="!isEdit" class="iv-rule-banner">
-            <i class="ri-shield-check-line" />
-            <span
-              >每位面试者将自动生成独立用户名与密码；同场面试最多同时进入
-              <strong>1 名</strong
-              >面试者；超过可开会次数将提示「可开会次数已用完」，过截止期限将提示「当前账户已经过期」；同场断线重进不额外扣次。过期账号由服务端每天自动清理。</span
-            >
-          </div>
         </div>
 
         <div class="modal-footer">
           <template v-if="createdResult">
-            <button type="button" class="btn-cancel" @click="resetToForm">
+            <button
+              v-if="!createdIsUpdate"
+              type="button"
+              class="btn-cancel"
+              @click="resetToForm"
+            >
               继续
             </button>
             <button type="button" class="btn-confirm" @click="close">
@@ -278,7 +291,8 @@ import { computed, reactive, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import {
   createInterviewRoom,
-  updateMeeting,
+  getInterviewQueue,
+  updateInterviewRoster,
   type InterviewAccountVo,
   type InterviewCreateRes,
   type MeetingVo,
@@ -300,22 +314,55 @@ const isEdit = computed(
 );
 
 const MAX_CANDIDATES = 50;
+const slotOptions = [10, 15, 20, 30, 45, 60, 90, 120];
 const submitting = ref(false);
 const candidateInput = ref("");
 const candidateInputEl = ref<HTMLInputElement | null>(null);
 const fileInputEl = ref<HTMLInputElement | null>(null);
 const createdResult = ref<InterviewCreateRes | null>(null);
+/** 结果视图是否来自「修改」保存（仅展示新增账号，无「继续」）。 */
+const createdIsUpdate = ref(false);
 /** 用户是否手动改过截止期限；未改时随会议开始时间/时长自动对齐。 */
 const expiresTouched = ref(false);
+
+type CandidateDraft = { userId?: number; name: string; slotMinutes: number };
 
 const form = reactive({
   title: "",
   startTime: "",
-  durationMinutes: 60,
-  candidates: [] as string[],
+  durationMinutes: 20,
+  candidates: [] as CandidateDraft[],
+  slotMinutes: 20,
+  overtimePolicy: "remind" as "remind" | "force",
   maxJoins: 1,
   expiresAt: "",
 });
+
+const totalDurationMinutes = computed(() => {
+  if (!form.candidates.length) return Math.max(1, Number(form.slotMinutes) || 20);
+  return form.candidates.reduce(
+    (sum, c) => sum + Math.max(1, Math.round(Number(c.slotMinutes) || 20)),
+    0,
+  );
+});
+const totalDurationLabel = computed(() => {
+  const mins = totalDurationMinutes.value;
+  if (mins < 60) return `${mins} 分钟`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
+});
+
+/** 结果视图标题：创建 vs 修改新增账号。 */
+const resultHeading = computed(() =>
+  createdIsUpdate.value ? "面试已更新" : "面试工坊已创建",
+);
+
+function onDefaultSlotChange() {
+  const next = Math.max(1, Math.round(Number(form.slotMinutes) || 20));
+  form.slotMinutes = next;
+  for (const c of form.candidates) c.slotMinutes = next;
+}
 
 function pad2(n: number) {
   return String(n).padStart(2, "0");
@@ -348,7 +395,7 @@ function syncExpiresIfNeeded() {
   if (expiresTouched.value) return;
   if (!form.startTime) return;
   syncingExpires = true;
-  form.expiresAt = defaultExpiresAt(form.startTime, form.durationMinutes);
+  form.expiresAt = defaultExpiresAt(form.startTime, totalDurationMinutes.value);
   queueMicrotask(() => {
     syncingExpires = false;
   });
@@ -366,29 +413,38 @@ function initDefaults() {
 
   form.title = "";
   form.startTime = fmtDateTime(next);
-  form.durationMinutes = 60;
+  form.durationMinutes = 20;
   form.candidates = [];
+  form.slotMinutes = 20;
+  form.overtimePolicy = "remind";
   form.maxJoins = 1;
   expiresTouched.value = false;
-  form.expiresAt = defaultExpiresAt(form.startTime, form.durationMinutes);
+  form.expiresAt = defaultExpiresAt(form.startTime, 20);
   candidateInput.value = "";
   createdResult.value = null;
+  createdIsUpdate.value = false;
 }
 
-function fillFromMeeting(m: MeetingVo) {
+async function fillFromMeeting(m: MeetingVo) {
+  initDefaults();
   form.title = m.title || "";
   const start = m.startTime ? new Date(m.startTime) : null;
-  form.startTime =
-    start && !Number.isNaN(start.getTime())
-      ? fmtDateTime(start)
-      : form.startTime;
-  form.durationMinutes = Math.max(1, Number(m.durationMinutes) || 60);
-  form.candidates = [];
-  form.maxJoins = 1;
-  expiresTouched.value = false;
+  if (start && !Number.isNaN(start.getTime())) form.startTime = fmtDateTime(start);
+  form.durationMinutes = Math.max(1, Number(m.durationMinutes) || 20);
   form.expiresAt = defaultExpiresAt(form.startTime, form.durationMinutes);
-  candidateInput.value = "";
-  createdResult.value = null;
+
+  // 载入既有面试者名单，供增删、改时长与重排。
+  try {
+    const res = await getInterviewQueue(Number(m.id));
+    const items = res.data?.items || [];
+    form.candidates = items.map((it) => ({
+      userId: it.userId,
+      name: it.candidateName || it.username,
+      slotMinutes: it.slotMinutes || 20,
+    }));
+  } catch {
+    form.candidates = [];
+  }
 }
 
 watch(
@@ -396,7 +452,7 @@ watch(
   (open) => {
     if (!open) return;
     if (props.meeting && props.meeting.kind === "interview") {
-      fillFromMeeting(props.meeting);
+      void fillFromMeeting(props.meeting);
     } else {
       initDefaults();
     }
@@ -404,8 +460,9 @@ watch(
 );
 
 watch(
-  () => [form.startTime, form.durationMinutes] as const,
+  () => [form.startTime, totalDurationMinutes.value] as const,
   () => {
+    form.durationMinutes = totalDurationMinutes.value;
     syncExpiresIfNeeded();
   },
 );
@@ -425,12 +482,16 @@ function splitNames(raw: string): string[] {
 
 function pushNames(names: string[]): number {
   let added = 0;
+  const defaultSlot = Math.max(1, Math.round(Number(form.slotMinutes) || 30));
   for (const name of names) {
     if (form.candidates.length >= MAX_CANDIDATES) {
       ElMessage.warning(`单次最多添加 ${MAX_CANDIDATES} 位面试者`);
       break;
     }
-    form.candidates.push(name.slice(0, 32));
+    form.candidates.push({
+      name: name.slice(0, 32),
+      slotMinutes: defaultSlot,
+    });
     added++;
   }
   return added;
@@ -489,11 +550,24 @@ function removeCandidate(idx: number) {
   form.candidates.splice(idx, 1);
 }
 
+let dragFrom = -1;
+function onChipDragStart(idx: number, e: DragEvent) {
+  dragFrom = idx;
+  e.dataTransfer?.setData("text/plain", String(idx));
+}
+function onChipDrop(toIdx: number) {
+  const from = dragFrom;
+  dragFrom = -1;
+  if (from < 0 || from === toIdx) return;
+  const next = [...form.candidates];
+  const [item] = next.splice(from, 1);
+  next.splice(toIdx, 0, item);
+  form.candidates = next;
+}
+
 async function handleSubmit() {
-  if (!isEdit.value) {
-    if ((candidateInputEl.value?.value ?? candidateInput.value).trim())
-      addCandidates();
-  }
+  if ((candidateInputEl.value?.value ?? candidateInput.value).trim())
+    addCandidates();
   const title = form.title.trim();
   if (!title) {
     ElMessage.warning("请输入会议名称");
@@ -503,7 +577,7 @@ async function handleSubmit() {
     ElMessage.warning("请选择开始时间");
     return;
   }
-  if (!isEdit.value && !form.candidates.length) {
+  if (!form.candidates.length) {
     ElMessage.warning("请至少添加一位面试者姓名");
     return;
   }
@@ -536,25 +610,54 @@ async function handleSubmit() {
   submitting.value = true;
   try {
     if (isEdit.value && props.meeting) {
-      await updateMeeting(Number(props.meeting.id), {
+      const res = await updateInterviewRoster(Number(props.meeting.id), {
         title,
         startTime: form.startTime,
-        durationMinutes: form.durationMinutes,
-        cloudRecord: props.meeting.cloudRecord,
-        muteOnJoin: props.meeting.muteOnJoin,
-        cameraOff: props.meeting.cameraOffOnJoin,
-        allowWaiting: props.meeting.allowWaiting,
+        items: form.candidates.map((c) => ({
+          userId: c.userId ?? 0,
+          name: c.name,
+          slotMinutes: Math.max(
+            1,
+            Math.min(240, Math.round(Number(c.slotMinutes) || 20)),
+          ),
+        })),
       });
-      ElMessage.success("面试已更新");
       emit("created");
-      close();
+      const data = res.data;
+      if (data && data.accounts.length) {
+        createdIsUpdate.value = true;
+        createdResult.value = {
+          meetingId: data.meetingId,
+          meetingNo: props.meeting.meetingNo || "",
+          title: data.title,
+          startTime: data.startTime,
+          durationMinutes: data.durationMinutes,
+          accounts: data.accounts,
+        };
+        ElMessage.success(`面试已更新，新增 ${data.accounts.length} 个面试账号`);
+      } else {
+        ElMessage.success("面试已更新");
+        close();
+      }
       return;
     }
+    const slotMinutes = Math.max(
+      1,
+      Math.min(240, Math.round(Number(form.slotMinutes) || 30)),
+    );
     const res = await createInterviewRoom({
       title,
       startTime: form.startTime,
       durationMinutes: form.durationMinutes,
-      candidates: [...form.candidates],
+      candidates: form.candidates.map((c) => c.name),
+      candidateSlotMinutes: form.candidates.map((c) =>
+        Math.max(
+          1,
+          Math.min(240, Math.round(Number(c.slotMinutes) || slotMinutes)),
+        ),
+      ),
+      slotMinutes,
+      overtimePolicy: form.overtimePolicy,
       maxJoins,
       expiresAt: form.expiresAt,
       cloudRecord: true,
@@ -571,6 +674,10 @@ async function handleSubmit() {
   }
 }
 
+function overtimePolicyLabel(p?: string) {
+  return p === "force" ? "超时强制退出" : "超时提醒";
+}
+
 function buildAccountText(acc: InterviewAccountVo): string {
   const r = createdResult.value;
   return [
@@ -581,6 +688,7 @@ function buildAccountText(acc: InterviewAccountVo): string {
     `面试者：${acc.candidateName}`,
     `登录用户名：${acc.username}`,
     `登录密码：${acc.password}`,
+    `本轮面试时长：${acc.slotMinutes || "—"} 分钟（${overtimePolicyLabel(acc.overtimePolicy)}）`,
     `可开会次数：${acc.maxJoins} 次`,
     `账号有效期至：${acc.expiresAt}`,
   ].join("\n");
@@ -700,12 +808,6 @@ function close() {
   color: var(--primary-text);
 }
 
-.iv-add-hint {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
 .iv-chips {
   display: flex;
   flex-wrap: wrap;
@@ -725,6 +827,48 @@ function close() {
   font-weight: 500;
 }
 
+.iv-duration-ro {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-soft);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  box-sizing: border-box;
+}
+
+.iv-chip-slot {
+  border-radius: 12px;
+  padding-right: 6px;
+  cursor: grab;
+}
+.iv-chip-ord {
+  min-width: 1.1em;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.iv-chip-slot-lab {
+  display: inline-flex;
+  margin: 0;
+}
+
+.iv-chip-slot-sel {
+  height: 22px;
+  border: 1px solid color-mix(in srgb, var(--primary-text) 25%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, #fff 55%, transparent);
+  color: inherit;
+  font-size: 12px;
+  padding: 0 4px;
+  max-width: 72px;
+}
+
 .iv-chip-del {
   display: inline-flex;
   align-items: center;
@@ -741,26 +885,6 @@ function close() {
 
 .iv-chip-del:hover {
   background: rgba(15, 23, 42, 0.12);
-}
-
-.iv-rule-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--bg-soft);
-  border: 1px solid var(--border-color);
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-.iv-rule-banner i {
-  font-size: 16px;
-  color: var(--primary-text);
-  flex-shrink: 0;
-  margin-top: 1px;
 }
 
 .iv-summary {
@@ -836,27 +960,31 @@ function close() {
 }
 .iv-table th:nth-child(1),
 .iv-table td:nth-child(1) {
-  width: 14%;
+  width: 12%;
 }
 .iv-table th:nth-child(2),
 .iv-table td:nth-child(2) {
-  width: 18%;
+  width: 17%;
 }
 .iv-table th:nth-child(3),
 .iv-table td:nth-child(3) {
-  width: 16%;
+  width: 15%;
 }
 .iv-table th:nth-child(4),
 .iv-table td:nth-child(4) {
-  width: 12%;
+  width: 8%;
 }
 .iv-table th:nth-child(5),
 .iv-table td:nth-child(5) {
-  width: 22%;
+  width: 8%;
 }
 .iv-table th:nth-child(6),
 .iv-table td:nth-child(6) {
-  width: 18%;
+  width: 25%;
+}
+.iv-table th:nth-child(7),
+.iv-table td:nth-child(7) {
+  width: 15%;
 }
 
 .iv-table th {

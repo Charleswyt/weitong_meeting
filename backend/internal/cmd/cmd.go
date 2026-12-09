@@ -131,6 +131,15 @@ var Main = gcmd.Command{
 
 		authCtrl := auth.New(authSvc, smsAuthSvc, emailAuthSvc, dictSvc, sm2LoginSvc)
 		meetingCtrl := meeting.New(meetingSvc, authSvc, userSvc, dictSvc, adapter, registry, websocket.DefaultHub)
+		enforceInterviewSlots := func(ctx context.Context) {
+			if n := meetingCtrl.EnforceInterviewSlotTimeouts(ctx); n > 0 {
+				glog.Infof(ctx, "面试超时强制退出 %d 人", n)
+			}
+		}
+		go enforceInterviewSlots(ctx)
+		if _, err := gcron.Add(ctx, "*/30 * * * * *", enforceInterviewSlots, "interview-slot-enforce"); err != nil {
+			return err
+		}
 		recordingCtrl := recording.New(recordingSvc, authSvc)
 		chatCtrl := chat.New(chatSvc, registry)
 		settingsCtrl := settings.New(settingsSvc)
@@ -211,6 +220,9 @@ var Main = gcmd.Command{
 				g.POST("/:id/mute-all", meetingCtrl.MuteAll)
 				g.POST("/:id/talk", meetingCtrl.Talk)
 				g.POST("/:id/lobby/:action", meetingCtrl.LobbyDecide)
+				g.GET("/:id/interview-queue", meetingCtrl.InterviewQueue)
+				g.PUT("/:id/interview-queue", meetingCtrl.UpdateInterviewQueue)
+				g.PUT("/:id/interview-roster", meetingCtrl.UpdateInterviewRoster)
 				g.GET("/:id/followups", meetingCtrl.ListFollowups)
 				g.POST("/:id/followups/sync", meetingCtrl.SyncFollowups)
 				g.PUT("/:id/followups/:followupId/done", meetingCtrl.FollowupDone)

@@ -17,14 +17,23 @@
         </div>
 
         <div class="modal-body jm-modal-body">
-          <p class="jm-tip">请输入会议号，或直接粘贴完整邀请信息</p>
+          <p class="jm-tip">
+            {{
+              lockedMeetingNo
+                ? "本账号仅可进入指定面试会议室"
+                : "请输入会议号，或直接粘贴完整邀请信息"
+            }}
+          </p>
           <div class="jm-input-wrap">
             <input
               type="text"
               class="jm-input"
               :class="{ error: !!errorMsg }"
               v-model="rawNumber"
-              placeholder="会议号或粘贴邀请信息"
+              :readonly="!!lockedMeetingNo"
+              :placeholder="
+                lockedMeetingNo ? '指定面试会议室' : '会议号或粘贴邀请信息'
+              "
               @input="onInput"
               @paste="onPaste"
             />
@@ -88,6 +97,7 @@ import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { precheckMeeting } from "@/api/meeting";
 import { useUserStore } from "@/store/user";
+import { interviewMeetingNoOf } from "@/utils/interviewCandidate";
 import { ApiError } from "@/utils/request";
 import { guardSingleActiveMeeting } from "@/utils/startMeeting";
 import {
@@ -113,10 +123,17 @@ const cameraOn = ref(false);
 const autoConnectAudio = ref(true);
 const submitting = ref(false);
 
+const lockedMeetingNo = computed(() =>
+  interviewMeetingNoOf(userStore.userInfo),
+);
 const meetingDigits = computed(() => rawNumber.value.replace(/\D/g, ""));
 const canSubmit = computed(() => /^\d{6,12}$/.test(meetingDigits.value));
 
 function applyInviteOrNumber(raw: string) {
+  if (lockedMeetingNo.value) {
+    rawNumber.value = formatJoinInputMeetingNo(lockedMeetingNo.value);
+    return;
+  }
   const parsed = parseMeetingNoFromText(raw);
   if (parsed) {
     rawNumber.value = formatJoinInputMeetingNo(parsed);
@@ -134,6 +151,10 @@ function onInput() {
 }
 
 function onPaste(e: ClipboardEvent) {
+  if (lockedMeetingNo.value) {
+    e.preventDefault();
+    return;
+  }
   const text = e.clipboardData?.getData("text") || "";
   if (!text || text.length < 6) return;
   if (/会议|http|卫通|#/.test(text) || text.length > 16) {
@@ -150,7 +171,9 @@ watch(
   () => props.modelValue,
   (open) => {
     if (open) {
-      rawNumber.value = "";
+      rawNumber.value = lockedMeetingNo.value
+        ? formatJoinInputMeetingNo(lockedMeetingNo.value)
+        : "";
       errorMsg.value = "";
       micOn.value = false;
       cameraOn.value = false;

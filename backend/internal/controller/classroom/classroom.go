@@ -10,6 +10,7 @@ import (
 	"github.com/gogf/gf/v2/os/glog"
 
 	v1 "cloud-conference-backend/api/v1"
+	"cloud-conference-backend/internal/errs"
 	"cloud-conference-backend/internal/response"
 	"cloud-conference-backend/internal/service"
 	"cloud-conference-backend/internal/websocket"
@@ -63,6 +64,10 @@ func (c *Controller) CreateCourse(r *ghttp.Request) {
 		return
 	}
 	userId, account := c.who(r)
+	if err := service.RejectInterviewCandidateFeatures(userId); err != nil {
+		response.Fail(r, errs.BizMessage(err))
+		return
+	}
 	res, err := c.svc.CreateCourse(r.Context(), userId, account, &req)
 	if err != nil {
 		response.FailSystem(r, "创建课程失败", err)

@@ -217,13 +217,17 @@
           </div>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="settings">个人设置</el-dropdown-item>
+              <el-dropdown-item
+                v-if="!isInterviewCandidate(userStore.userInfo)"
+                command="settings"
+                >个人设置</el-dropdown-item
+              >
               <!-- 免登录模式下藏着「退出登录」：点了它，下一次导航又被自动登回来 ——
                    一个只能把人留在原地的按钮不如没有（退出入口随 auth.autoLogin.enabled 一起回退）。 -->
               <el-dropdown-item
                 v-if="!userStore.autoLoginMode"
                 command="logout"
-                divided
+                :divided="!isInterviewCandidate(userStore.userInfo)"
                 >退出登录</el-dropdown-item
               >
             </el-dropdown-menu>
@@ -398,6 +402,7 @@ import { playbackResumePath } from "@/utils/playbackResume";
 import { measuredRateText } from "@/utils/compression";
 import { ensureStoragePersisted } from "@/utils/localRecorder";
 import { ensureRecordingsRecovered } from "@/utils/recordingRecovery";
+import { isInterviewCandidate } from "@/utils/interviewCandidate";
 import { useUserStore } from "@/store/user";
 import { useMeetingStore } from "@/store/meeting";
 import { useAppStore } from "@/store/app";
@@ -738,6 +743,28 @@ const menus = computed(() => {
   // 「录制会议」在离开列表页之后指向**上次看的那条回放**（续看）。存的是整条地址（含查询串），
   // 所以本机录制的 `?local=` 不会丢；读到脏值就落回列表页（见 utils/playbackResume.ts）。
   const resumePath = route.name === "Recordings" ? "" : playbackResumePath();
+  const interviewOnly = isInterviewCandidate(userStore.userInfo);
+  if (interviewOnly) {
+    return [
+      {
+        path: "/",
+        active: ["/", "/meetings"],
+        icon: "ri-login-box-line",
+        label: "进入面试",
+        short: "面试",
+      },
+      {
+        path: meetingStore.inMeeting
+          ? `/meeting/${meetingStore.meetingId}`
+          : "/meeting-empty",
+        active: ["/meeting/*", "/meeting-empty"],
+        icon: "ri-group-line",
+        label: "卫通会议",
+        short: "会议",
+        badge: meetingStore.inMeeting ? "已入会" : "",
+      },
+    ];
+  }
   return [
     {
       path: "/",
@@ -790,6 +817,9 @@ const menus = computed(() => {
 /** 底栏四格：首页 / 会议 / 录制 / 设置；「全部」「通讯录」只在侧栏抽屉，避免标签挤成一条。 */
 const mobileTabs = computed(() => {
   const all = menus.value;
+  if (isInterviewCandidate(userStore.userInfo)) {
+    return all.slice(0, 2);
+  }
   return [all[0], all[1], all[3], all[5]].filter(Boolean);
 });
 

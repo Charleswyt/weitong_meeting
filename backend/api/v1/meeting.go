@@ -146,17 +146,24 @@ type InterviewCreateReq struct {
 	StartTime       string   `v:"required" json:"startTime"`
 	DurationMinutes int      `v:"required|min:1|max:240" json:"durationMinutes"`
 	Candidates      []string `v:"required" json:"candidates"`
-	MaxJoins        int      `v:"required|min:1|max:100" json:"maxJoins"`
-	ExpiresAt       string   `v:"required" json:"expiresAt"`
-	CloudRecord     bool     `json:"cloudRecord"`
+	// CandidateSlotMinutes 与 candidates 等长；0/缺省则用 SlotMinutes。
+	CandidateSlotMinutes []int  `json:"candidateSlotMinutes"`
+	SlotMinutes          int    `v:"min:1|max:240" json:"slotMinutes"`
+	// OvertimePolicy：remind（默认提醒）| force（超时强制退出）
+	OvertimePolicy string `json:"overtimePolicy"`
+	MaxJoins       int    `v:"required|min:1|max:100" json:"maxJoins"`
+	ExpiresAt      string `v:"required" json:"expiresAt"`
+	CloudRecord    bool   `json:"cloudRecord"`
 }
 
 type InterviewAccountVo struct {
-	CandidateName string `json:"candidateName"`
-	Username      string `json:"username"`
-	Password      string `json:"password"`
-	MaxJoins      int    `json:"maxJoins"`
-	ExpiresAt     string `json:"expiresAt"`
+	CandidateName  string `json:"candidateName"`
+	Username       string `json:"username"`
+	Password       string `json:"password"`
+	MaxJoins       int    `json:"maxJoins"`
+	SlotMinutes    int    `json:"slotMinutes"`
+	OvertimePolicy string `json:"overtimePolicy"`
+	ExpiresAt      string `json:"expiresAt"`
 }
 
 type InterviewCreateRes struct {
@@ -167,6 +174,83 @@ type InterviewCreateRes struct {
 	DurationMinutes int                  `json:"durationMinutes"`
 	SyncReason      string               `json:"syncReason,omitempty"`
 	Accounts        []InterviewAccountVo `json:"accounts"`
+}
+
+// InterviewTimerVo 面试者本轮计时（Join 成功后返回；非面试账号省略）。
+type InterviewTimerVo struct {
+	SlotMinutes    int    `json:"slotMinutes"`
+	OvertimePolicy string `json:"overtimePolicy"`
+	StartedAtMs    int64  `json:"startedAtMs"`
+	EndsAtMs       int64  `json:"endsAtMs"`
+	RemainingSec   int    `json:"remainingSec"`
+	Overtime       bool   `json:"overtime"`
+}
+
+type InterviewQueueReq struct {
+	g.Meta `path:"/meetings/{id}/interview-queue" method:"get" tags:"会议"`
+	Id     int64 `json:"id"`
+}
+
+type InterviewQueueItemVo struct {
+	UserId         int64  `json:"userId"`
+	CandidateName  string `json:"candidateName"`
+	Username       string `json:"username"`
+	SlotMinutes    int    `json:"slotMinutes"`
+	OvertimePolicy string `json:"overtimePolicy"`
+	QueueOrder     int    `json:"queueOrder"`
+	// idle | admitted | active
+	SessionStatus string `json:"sessionStatus"`
+	PlannedStart  string `json:"plannedStart"`
+	PlannedEnd    string `json:"plannedEnd"`
+	MaxJoins      int    `json:"maxJoins"`
+	UsedJoins     int    `json:"usedJoins"`
+}
+
+type InterviewQueueRes struct {
+	MeetingId       int64                  `json:"meetingId"`
+	Title           string                 `json:"title"`
+	StartTime       string                 `json:"startTime"`
+	DurationMinutes int                    `json:"durationMinutes"`
+	CandidateCount  int                    `json:"candidateCount"`
+	Items           []InterviewQueueItemVo `json:"items"`
+}
+
+type InterviewQueueUpdateItem struct {
+	UserId      int64 `json:"userId"`
+	SlotMinutes int   `json:"slotMinutes"`
+	QueueOrder  int   `json:"queueOrder"`
+}
+
+type InterviewQueueUpdateReq struct {
+	g.Meta `path:"/meetings/{id}/interview-queue" method:"put" tags:"会议"`
+	Id     int64                      `json:"id"`
+	Items  []InterviewQueueUpdateItem `v:"required" json:"items"`
+}
+
+// InterviewRosterItem 面试修改面板的名单项：userId>0 为既有面试者，0 为新增。
+type InterviewRosterItem struct {
+	UserId      int64  `json:"userId"`
+	Name        string `json:"name"`
+	SlotMinutes int    `json:"slotMinutes"`
+}
+
+// InterviewRosterUpdateReq 面试修改面板：改题名与开始时间，增删并重排面试者。
+type InterviewRosterUpdateReq struct {
+	g.Meta    `path:"/meetings/{id}/interview-roster" method:"put" tags:"会议"`
+	Id        int64                 `json:"id"`
+	Title     string                `v:"required|length:1,64" json:"title"`
+	StartTime string                `v:"required" json:"startTime"`
+	Items     []InterviewRosterItem `v:"required" json:"items"`
+}
+
+type InterviewRosterUpdateRes struct {
+	MeetingId       int64 `json:"meetingId"`
+	Title           string `json:"title"`
+	StartTime       string `json:"startTime"`
+	DurationMinutes int    `json:"durationMinutes"`
+	CandidateCount  int    `json:"candidateCount"`
+	// Accounts 仅本次新增的面试者账号（含明文口令）；既有账号不回传口令。
+	Accounts []InterviewAccountVo `json:"accounts"`
 }
 
 // MeetingUpdateReq 仅允许修改尚未开始（status=scheduled）的会议。
@@ -229,6 +313,8 @@ type MeetingJoinRes struct {
 	// Waiting=true 表示这场会开了「允许成员在主持人入会前等待」（第 10 项），
 	// 而主持人此刻不在场：本端没有真的加入三方，前端停在"等待主持人"页定时重试入会。
 	Waiting bool `json:"waiting"`
+	// InterviewTimer 仅面试账号成功入会后出现。
+	InterviewTimer *InterviewTimerVo `json:"interviewTimer,omitempty"`
 }
 
 // InitialMediaVo 回传预约时设定的入会初始媒体状态，由会议页在采集后实际应用。

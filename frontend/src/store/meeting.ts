@@ -6,6 +6,7 @@ import {
   issueWsTicket,
   getMeetingState,
   type JoinResult,
+  type InterviewTimerVo,
   type MeetingStateVo,
   type ParticipantVo,
   type InvitedVo,
@@ -29,11 +30,31 @@ export const useMeetingStore = defineStore('meeting', () => {
   const joinedAtMs = ref<number>(Number(sessionStorage.getItem('meetingJoinedAtMs') || 0) || 0)
   /** quick / scheduled / share / voice：决定入会后默认媒体行为 */
   const launchKind = ref(sessionStorage.getItem('conference.launchKind') || '')
+  /** 面试本轮计时（仅面试账号） */
+  const interviewTimer = ref<InterviewTimerVo | null>(readInterviewTimer())
 
   // 会中 UI 偏好：跨页面导航持久化（排列、面板）。
   // 组件 ref 会在 unmount 时丢失，store 不会。
   const uiLayout = ref<'top' | 'grid' | 'right'>('right')
-  const uiDock = ref<'none' | 'members' | 'chat' | 'stats'>('none')
+  const uiDock = ref<'none' | 'members' | 'chat' | 'stats' | 'interview'>('none')
+
+  function readInterviewTimer(): InterviewTimerVo | null {
+    try {
+      const raw = sessionStorage.getItem('interviewTimer')
+      if (!raw) return null
+      const parsed = JSON.parse(raw) as InterviewTimerVo
+      if (!parsed?.endsAtMs || !parsed?.slotMinutes) return null
+      return parsed
+    } catch {
+      return null
+    }
+  }
+
+  function persistInterviewTimer(timer: InterviewTimerVo | null | undefined) {
+    interviewTimer.value = timer || null
+    if (timer) sessionStorage.setItem('interviewTimer', JSON.stringify(timer))
+    else sessionStorage.removeItem('interviewTimer')
+  }
 
   // meetingId 是后端给的会话键，对外部会议（只在三方建的会）是负数，只认"有没有"不认正负。
   const inMeeting = computed(() => meetingId.value !== 0)
@@ -107,6 +128,18 @@ export const useMeetingStore = defineStore('meeting', () => {
     if (launchKind.value === 'voice' || launchKind.value === 'share') {
       initialMedia.value = { ...initialMedia.value, cameraOff: true }
     }
+    persistInterviewTimer(
+      data.interviewTimer
+        ? {
+            slotMinutes: data.interviewTimer.slotMinutes ?? 0,
+            overtimePolicy: data.interviewTimer.overtimePolicy ?? 'remind',
+            startedAtMs: data.interviewTimer.startedAtMs ?? 0,
+            endsAtMs: data.interviewTimer.endsAtMs ?? 0,
+            remainingSec: data.interviewTimer.remainingSec ?? 0,
+            overtime: !!data.interviewTimer.overtime,
+          }
+        : null,
+    )
     persist()
     wsTicket.value = ticket.ticket
     wsTicketExpiresIn.value = ticket.expiresInSeconds
@@ -182,6 +215,7 @@ export const useMeetingStore = defineStore('meeting', () => {
     sessionStorage.removeItem('meetingTitle')
     joinedAtMs.value = 0
     sessionStorage.removeItem('meetingJoinedAtMs')
+    persistInterviewTimer(null)
     // 离会即清空实测速率，侧栏卡片回到「—」，不留着上一场的数字冒充本场。
     mediaStats.value = null
     activeSpeakerName.value = ''
@@ -240,6 +274,7 @@ export const useMeetingStore = defineStore('meeting', () => {
     title,
     participantId,
     joinedAtMs,
+    interviewTimer,
     wsTicket,
     wsTicketExpiresIn,
     state,

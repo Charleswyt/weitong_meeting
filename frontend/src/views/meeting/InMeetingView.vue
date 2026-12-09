@@ -83,6 +83,13 @@
           >{{ meetingElapsed }}</span
         >
         <span
+          v-if="interviewSlotLabel"
+          class="im-elapsed im-interview-slot"
+          :class="{ 'is-overtime': interviewSlotOvertime }"
+          :title="interviewSlotTitle"
+          >{{ interviewSlotLabel }}</span
+        >
+        <span
           class="im-net"
           :class="net ? 'is-' + net.level : 'is-wait'"
           :title="netTitle"
@@ -748,7 +755,13 @@
       </main>
 
       <div
-        v-if="isPhone && (panelVisible || dock === 'chat' || dock === 'stats')"
+        v-if="
+          isPhone &&
+          (panelVisible ||
+            dock === 'chat' ||
+            dock === 'stats' ||
+            dock === 'interview')
+        "
         class="im-sheet-mask"
         @click="closeMembers"
       />
@@ -809,6 +822,13 @@
         @send-image="sendChatImage"
         @send-file="sendChatFile"
         @image-error="onChatImageError"
+      />
+      <!-- 面试排队：主持人随时入会后可见本场面试人数/顺序，可单人重排时长、拖拽调整顺序 -->
+      <InterviewQueuePanel
+        v-if="dock === 'interview' && isInterviewMode && isHost"
+        :queue="interviewQueue"
+        @close="dock = 'none'"
+        @update="saveInterviewQueue"
       />
 
       <!-- 传输状态：商用分层卡片（网络质量 / 实时与平均速率 / 本场累计流量） -->
@@ -1044,6 +1064,14 @@
           <i class="ri-graduation-cap-line" /><span>课堂</span>
           <i v-if="classPanelRef?.needSign && !showClassPanel" class="im-class-dot" />
         </button>
+        <button
+          v-if="isInterviewMode && isHost && !isCompact"
+          class="im-btn"
+          :class="{ 'im-btn-on': dock === 'interview' }"
+          @click="toggleDock('interview')"
+        >
+          <i class="ri-list-ordered" /><span>面试排队</span>
+        </button>
         <div class="im-react">
           <button
             ref="reactBtnRef"
@@ -1159,6 +1187,11 @@
               >
               <el-dropdown-item v-if="isCompact && classCtx" command="class"
                 ><i class="ri-graduation-cap-line" /> 课堂</el-dropdown-item
+              >
+              <el-dropdown-item
+                v-if="isCompact && isInterviewMode && isHost"
+                command="interview"
+                ><i class="ri-list-ordered" /> 面试排队</el-dropdown-item
               >
               <el-dropdown-item v-if="isCompact" command="chat"
                 ><i class="ri-chat-3-line" /> 聊天{{
@@ -1422,6 +1455,7 @@ import MemberPanel, {
   type MemberRow,
 } from "@/components/panels/MemberPanel.vue";
 import ChatPanel from "@/components/panels/ChatPanel.vue";
+import InterviewQueuePanel from "@/components/panels/InterviewQueuePanel.vue";
 import ClassroomPanel from "@/components/classroom/ClassroomPanel.vue";
 import VoiceFollowupPanel from "@/components/meeting/VoiceFollowupPanel.vue";
 import { getClassByMeeting, type ClassContextRes } from "@/api/classroom";
@@ -1443,6 +1477,10 @@ import {
   decideLobby,
   type LobbyEntry,
   type TalkFloor,
+  getInterviewQueue,
+  updateInterviewQueue,
+  type InterviewQueueRes,
+  type InterviewQueueUpdateItem,
 } from "@/api/meeting";
 import { getChatMessages } from "@/api/chat";
 import { ApiError, get } from "@/utils/request";
@@ -1561,7 +1599,7 @@ import {
 import { probeNetwork, gradeNet, type NetProbe } from "@/utils/mediaTest";
 
 type LayoutId = "top" | "grid" | "right";
-type DockId = "none" | "members" | "chat" | "stats";
+type DockId = "none" | "members" | "chat" | "stats" | "interview";
 import {
   isAdaptiveDelivery,
   pickAdaptiveMode,
@@ -2961,6 +2999,59 @@ const meetingElapsed = computed(() => {
   return `${pad(h)}:${pad(m)}:${pad(s)}`;
 });
 
+const interviewSlotRemainSec = computed(() => {
+  const t = meetingStore.interviewTimer;
+  if (!t?.endsAtMs) return null;
+  return Math.ceil((t.endsAtMs - clockNow.value) / 1000);
+});
+const interviewSlotOvertime = computed(
+  () => interviewSlotRemainSec.value != null && interviewSlotRemainSec.value <= 0,
+);
+const interviewSlotLabel = computed(() => {
+  const remain = interviewSlotRemainSec.value;
+  if (remain == null) return "";
+  if (remain <= 0) return "面试已超时";
+  const m = Math.floor(remain / 60);
+  const s = remain % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `面试 ${pad(m)}:${pad(s)}`;
+});
+const interviewSlotTitle = computed(() => {
+  const t = meetingStore.interviewTimer;
+  if (!t) return "";
+  const policy = t.overtimePolicy === "force" ? "超时将强制退出" : "超时仅提醒";
+  return `本轮面试时长 ${t.slotMinutes} 分钟 · ${policy}`;
+});
+
+let interviewOvertimeReminded = false;
+let interviewForceLeaving = false;
+watch(
+  () => interviewSlotRemainSec.value,
+  async (remain) => {
+    const t = meetingStore.interviewTimer;
+    if (!t || remain == null) return;
+    if (remain > 0) {
+      interviewOvertimeReminded = false;
+      return;
+    }
+    if (t.overtimePolicy === "force") {
+      if (interviewForceLeaving) return;
+      interviewForceLeaving = true;
+      ElMessage.warning("本轮面试时长已到，正在退出会议室");
+      try {
+        await leave();
+      } finally {
+        interviewForceLeaving = false;
+      }
+      return;
+    }
+    if (!interviewOvertimeReminded) {
+      interviewOvertimeReminded = true;
+      ElMessage.warning("本轮面试时长已到，请注意控制时间");
+    }
+  },
+);
+
 const selfStyle = computed(() => ({
   transform:
     cameraFacing.value === "user" && media.prefs.value?.mirrorVideo
@@ -3096,7 +3187,7 @@ function toggleDock(id: Exclude<DockId, "none">) {
   const next = dock.value === id ? "none" : id;
   dock.value = next;
   // 打开聊天或传输状态时自动收回参会成员面板，避免右侧同时出现多个面板
-  if (next === "chat" || next === "stats") {
+  if (next === "chat" || next === "stats" || next === "interview") {
     railOpen.value = false;
   }
   if (next === "chat") {
@@ -3117,6 +3208,7 @@ type MoreCmd =
   | "invite"
   | "chat"
   | "class"
+  | "interview"
   | "share"
   | "stats"
   | "local-rec"
@@ -3170,6 +3262,7 @@ function onMoreCommand(cmd: string | number | object) {
   else if (c === "invite") showInvite.value = true;
   else if (c === "chat") toggleDock("chat");
   else if (c === "class") showClassPanel.value = !showClassPanel.value;
+  else if (c === "interview") toggleDock("interview");
   else if (c === "share") void toggleShare();
   else if (c === "stats") toggleDock("stats");
   else if (c === "local-rec") void rsToggle().then(handleRecordResult);
@@ -5148,6 +5241,59 @@ async function loadClassCtx() {
   }
 }
 ws.onClass((e) => classPanelRef.value?.handleEvent(e));
+
+// ---- 面试排队：主持人随时入会后可见本场面试「多少人、什么顺序」，可单人重排时长 / 拖拽调整顺序 ----
+const isInterviewMode = computed(
+  () =>
+    (
+      meetingStore.launchKind ||
+      sessionStorage.getItem("conference.launchKind") ||
+      ""
+    )
+      .trim()
+      .toLowerCase() === "interview",
+);
+const interviewQueue = ref<InterviewQueueRes | null>(null);
+let interviewQueueLoaded = false;
+
+async function loadInterviewQueue() {
+  if (!meetingId || !isInterviewMode.value || !isHost.value) return;
+  try {
+    const res = await getInterviewQueue(meetingId);
+    interviewQueue.value = res.data || null;
+    interviewQueueLoaded = true;
+  } catch {
+    // 非主持人 / 非本系统预约的面试：接口会拒绝，静默不展示排队面板。
+    interviewQueue.value = null;
+  }
+}
+
+// 面板拖拽/改时长后回传整份有序列表：整场顺序与时长一次提交，后端重算计划时段并广播。
+async function saveInterviewQueue(items: InterviewQueueUpdateItem[]) {
+  if (!meetingId) return;
+  try {
+    const res = await updateInterviewQueue(meetingId, items);
+    interviewQueue.value = res.data || interviewQueue.value;
+    interviewQueueLoaded = true;
+  } catch {
+    /* 拦截器已提示；保留本地顺序，WS 广播会校正 */
+  }
+}
+
+ws.onInterviewQueue((res) => {
+  interviewQueue.value = res;
+  interviewQueueLoaded = true;
+});
+
+// 主持人身份与面试场景都要等到状态就绪：参与者列表可能晚于入会到达，故用 watch 而非 onMounted。
+watch([admitted, isHost, isInterviewMode], () => {
+  if (admitted.value && isHost.value && isInterviewMode.value) {
+    if (!interviewQueueLoaded) void loadInterviewQueue();
+  } else {
+    interviewQueueLoaded = false;
+    interviewQueue.value = null;
+  }
+});
 ws.onInk((payload) => annotationRef.value?.applyInk(payload));
 ws.onLaser((payload) => {
   if (!payload.participantId) return;
@@ -6781,6 +6927,10 @@ onBeforeUnmount(() => {
   min-width: 0;
   flex: 1;
   flex-wrap: wrap;
+}
+.im-interview-slot.is-overtime {
+  color: var(--danger, #c0392b);
+  font-weight: 600;
 }
 .im-elapsed {
   flex: 0 0 auto;

@@ -1,6 +1,19 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { rememberPendingJoin, resolvePostLoginPath } from '@/utils/joinFlow'
+import { isInterviewCandidate } from '@/utils/interviewCandidate'
+import { useUserStore } from '@/store/user'
+
+const interviewBlockedRoutes = new Set([
+  'AllMeetings',
+  'Meetings',
+  'Recordings',
+  'RecordingPlayback',
+  'Contacts',
+  'Classroom',
+  'ClassroomCourse',
+  'Settings',
+])
 
 const routes: RouteRecordRaw[] = [
   {
@@ -126,6 +139,13 @@ router.beforeEach((to, _from, next) => {
     const meetingId = sessionStorage.getItem('meetingId') || ''
     if (!meetingId || meetingId !== String(to.params.id)) {
       next('/meeting-empty')
+      return
+    }
+  }
+  if (token && interviewBlockedRoutes.has(String(to.name))) {
+    const userStore = useUserStore()
+    if (isInterviewCandidate(userStore.userInfo)) {
+      next({ path: '/', replace: true })
       return
     }
   }

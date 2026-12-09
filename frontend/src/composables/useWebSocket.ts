@@ -1,7 +1,7 @@
 import { sitePath } from '@/utils/sitePath'
 import { ref, onUnmounted } from 'vue'
 import { getMeetingState } from '@/api/meeting'
-import type { ParticipantVo, StreamVo, MeetingStateVo, InvitedVo, TalkFloor, TalkResult, LobbyEntry } from '@/api/meeting'
+import type { ParticipantVo, StreamVo, MeetingStateVo, InvitedVo, TalkFloor, TalkResult, LobbyEntry, InterviewQueueRes } from '@/api/meeting'
 import { ApiError } from '@/utils/request'
 import { useMeetingStore } from '@/store/meeting'
 import type { ChatMessageVo } from '@/api/chat'
@@ -38,6 +38,7 @@ export type WsEvent =
   | { type: 'title_change_result'; data: { meetingId?: number; approved?: boolean; title?: string } }
   | { type: 'member_renamed'; data: { meetingId?: number; participantId?: string; displayName?: string; scope?: string } }
   | { type: 'class'; data: ClassWsEvent }
+  | { type: 'interview_queue'; data: InterviewQueueRes }
   // 未知 type 后端静默丢（`hub.go:456-462`），所以这里必须容得下没见过的帧
   | { type: string; data: null }
 
@@ -111,6 +112,7 @@ export function useWebSocket() {
   let onTitleChangeResultCb: ((payload: { approved: boolean; title: string }) => void) | null = null
   let onMemberRenamedCb: ((payload: { participantId: string; displayName: string }) => void) | null = null
   let onClassCb: ((evt: ClassWsEvent) => void) | null = null
+  let onInterviewQueueCb: ((res: InterviewQueueRes) => void) | null = null
   let hasOpenedOnce = false
 
   // 状态通道的三种真实形态：连着 / 断了但在重连 / 断了且已经持续一会儿（该说"画面可能不再更新"）。
@@ -296,6 +298,11 @@ export function useWebSocket() {
           if (d?.action) onClassCb?.(d)
           break
         }
+        case 'interview_queue': {
+          const d = evt.data as InterviewQueueRes | null
+          if (d) onInterviewQueueCb?.(d)
+          break
+        }
       }
     }
 
@@ -441,6 +448,7 @@ export function useWebSocket() {
   function onTitleChangeResult(cb: (payload: { approved: boolean; title: string }) => void) { onTitleChangeResultCb = cb }
   function onMemberRenamed(cb: (payload: { participantId: string; displayName: string }) => void) { onMemberRenamedCb = cb }
   function onClass(cb: (evt: ClassWsEvent) => void) { onClassCb = cb }
+  function onInterviewQueue(cb: (res: InterviewQueueRes) => void) { onInterviewQueueCb = cb }
 
   onUnmounted(disconnect)
 
@@ -479,5 +487,6 @@ export function useWebSocket() {
     onTitleChangeRequest,
     onTitleChangeResult,
     onMemberRenamed,
+    onInterviewQueue,
   }
 }

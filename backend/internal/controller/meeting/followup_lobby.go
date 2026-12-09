@@ -7,6 +7,7 @@ import (
 	"github.com/gogf/gf/v2/net/ghttp"
 
 	v1 "cloud-conference-backend/api/v1"
+	"cloud-conference-backend/internal/errs"
 	"cloud-conference-backend/internal/response"
 	"cloud-conference-backend/internal/service"
 	"cloud-conference-backend/internal/session"
@@ -38,9 +39,24 @@ func (c *Controller) LobbyDecide(r *ghttp.Request) {
 	var entries []websocket.LobbyEntry
 	switch action {
 	case "admit":
-		entries, _ = websocket.DefaultHub.AdmitLobby(req.Id, req.UserId)
+		if err := service.EnsureInterviewCanAdmit(r.Context(), req.UserId); err != nil {
+			if msg := errs.BizMessage(err); msg != "" {
+				response.Fail(r, msg)
+				return
+			}
+			response.Fail(r, "可开会次数已用完，无法再次放行")
+			return
+		}
+		var wasWaiting bool
+		entries, wasWaiting = websocket.DefaultHub.AdmitLobby(req.Id, req.UserId)
+		// 放行只发本轮通行证；开会次数改到首次成功入会再扣。
+		if wasWaiting {
+			service.MarkInterviewSessionAdmitted(r.Context(), req.UserId)
+		}
 	default:
 		entries, _ = websocket.DefaultHub.RejectLobby(req.Id, req.UserId)
+		// 拒绝/清场结束本轮，下次需重新等候点名（才能消耗第 2、3 次配额）。
+		service.ClearInterviewJoinSession(r.Context(), req.UserId)
 	}
 	response.Ok(r, g.Map{"entries": entries, "action": action, "userId": req.UserId})
 }

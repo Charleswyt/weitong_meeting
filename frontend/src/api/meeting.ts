@@ -348,6 +348,12 @@ export interface InterviewCreateReq {
   startTime: string
   durationMinutes: number
   candidates: string[]
+  /** 与 candidates 等长；缺省或 0 用 slotMinutes */
+  candidateSlotMinutes?: number[]
+  /** 每人默认面试时长（分钟） */
+  slotMinutes?: number
+  /** remind（默认）| force */
+  overtimePolicy?: 'remind' | 'force'
   maxJoins: number
   expiresAt: string
   cloudRecord?: boolean
@@ -358,6 +364,8 @@ export interface InterviewAccountVo {
   username: string
   password: string
   maxJoins: number
+  slotMinutes?: number
+  overtimePolicy?: string
   expiresAt: string
 }
 
@@ -371,6 +379,85 @@ export interface InterviewCreateRes {
   accounts: InterviewAccountVo[]
 }
 
+export interface InterviewTimerVo {
+  slotMinutes: number
+  overtimePolicy: 'remind' | 'force' | string
+  startedAtMs: number
+  endsAtMs: number
+  remainingSec: number
+  overtime: boolean
+}
+
 export function createInterviewRoom(data: InterviewCreateReq) {
   return post<InterviewCreateRes>('/api/v1/meetings/interview', data)
+}
+
+export interface InterviewQueueItemVo {
+  userId: number
+  candidateName: string
+  username: string
+  slotMinutes: number
+  overtimePolicy: string
+  queueOrder: number
+  /** idle（排队中）| admitted（已入会）| active（面试中） */
+  sessionStatus: string
+  plannedStart: string
+  plannedEnd: string
+  maxJoins: number
+  usedJoins: number
+}
+
+export interface InterviewQueueRes {
+  meetingId: number
+  title: string
+  startTime: string
+  /** 全场预计时长（各人时长合计） */
+  durationMinutes: number
+  candidateCount: number
+  items: InterviewQueueItemVo[]
+}
+
+export interface InterviewQueueUpdateItem {
+  userId: number
+  slotMinutes: number
+  queueOrder: number
+}
+
+/** 主持人查看本场面试排队：多少人、什么顺序、每人计划时段。 */
+export function getInterviewQueue(meetingId: number) {
+  return get<InterviewQueueRes>(`/api/v1/meetings/${meetingId}/interview-queue`)
+}
+
+/** 主持人调整面试顺序与每人时长；整场预计时长随之重算。 */
+export function updateInterviewQueue(meetingId: number, items: InterviewQueueUpdateItem[]) {
+  return put<InterviewQueueRes>(`/api/v1/meetings/${meetingId}/interview-queue`, { items })
+}
+
+/** 面试修改面板的名单项：userId>0 为既有面试者，0 为新增。 */
+export interface InterviewRosterItem {
+  userId: number
+  name: string
+  slotMinutes: number
+}
+
+export interface InterviewRosterUpdateReq {
+  title: string
+  startTime: string
+  items: InterviewRosterItem[]
+}
+
+export interface InterviewRosterUpdateRes {
+  meetingId: number
+  title: string
+  startTime: string
+  /** 全场预计时长（各人时长合计） */
+  durationMinutes: number
+  candidateCount: number
+  /** 仅本次新增的面试者账号（含明文口令）；既有账号不回传口令。 */
+  accounts: InterviewAccountVo[]
+}
+
+/** 面试修改面板：改题名与开始时间，增删并重排面试者。 */
+export function updateInterviewRoster(meetingId: number, data: InterviewRosterUpdateReq) {
+  return put<InterviewRosterUpdateRes>(`/api/v1/meetings/${meetingId}/interview-roster`, data)
 }

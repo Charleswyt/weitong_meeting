@@ -109,6 +109,11 @@ func ensureInterviewAccountTable(ctx context.Context) {
 		PASSWORD VARCHAR(255) DEFAULT '',
 		MAX_JOINS INTEGER NOT NULL DEFAULT 1,
 		USED_JOINS INTEGER NOT NULL DEFAULT 0,
+		JOIN_SESSION INTEGER NOT NULL DEFAULT 0,
+		SLOT_MINUTES INTEGER NOT NULL DEFAULT 20,
+		OVERTIME_POLICY VARCHAR(16) NOT NULL DEFAULT 'remind',
+		SLOT_STARTED_AT DATETIME DEFAULT NULL,
+		QUEUE_ORDER INTEGER NOT NULL DEFAULT 0,
 		EXPIRES_AT DATETIME NOT NULL,
 		CREATED_BY INTEGER NOT NULL DEFAULT 0,
 		CREATED_AT DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -129,18 +134,43 @@ WHERE ID IN (SELECT DISTINCT APPOINTMENT_ID FROM interview_account)
   AND DELETED_AT IS NULL`); err != nil {
 		g.Log().Warningf(ctx, "回填面试工坊 LAUNCH_KIND 失败: %v", err)
 	}
-	hasPassword := false
+	cols := map[string]bool{}
 	if rows, err := db.GetAll(ctx, `PRAGMA table_info(interview_account)`); err == nil {
 		for _, r := range rows {
-			if strings.EqualFold(r["name"].String(), "PASSWORD") {
-				hasPassword = true
-				break
-			}
+			cols[strings.ToUpper(r["name"].String())] = true
 		}
 	}
-	if !hasPassword {
-		if _, err := db.Exec(ctx, `ALTER TABLE interview_account ADD COLUMN PASSWORD VARCHAR(255) DEFAULT ''`); err != nil {
-			g.Log().Warningf(ctx, "补 interview_account.PASSWORD 失败: %v", err)
+	addCol := func(name, ddl, warn string) {
+		if cols[name] {
+			return
+		}
+		if _, err := db.Exec(ctx, ddl); err != nil {
+			g.Log().Warningf(ctx, "%s: %v", warn, err)
+			return
+		}
+		cols[name] = true
+	}
+	addCol("PASSWORD", `ALTER TABLE interview_account ADD COLUMN PASSWORD VARCHAR(255) DEFAULT ''`, "补 interview_account.PASSWORD 失败")
+	if !cols["JOIN_SESSION"] {
+		addCol("JOIN_SESSION", `ALTER TABLE interview_account ADD COLUMN JOIN_SESSION INTEGER NOT NULL DEFAULT 0`, "补 interview_account.JOIN_SESSION 失败")
+		if _, err := db.Exec(ctx, `
+UPDATE interview_account
+SET JOIN_SESSION = 2
+WHERE USED_JOINS > 0 AND JOIN_SESSION = 0`); err != nil {
+			g.Log().Warningf(ctx, "回填 interview_account.JOIN_SESSION 失败: %v", err)
+		}
+	}
+	addCol("SLOT_MINUTES", `ALTER TABLE interview_account ADD COLUMN SLOT_MINUTES INTEGER NOT NULL DEFAULT 20`, "补 interview_account.SLOT_MINUTES 失败")
+	addCol("OVERTIME_POLICY", `ALTER TABLE interview_account ADD COLUMN OVERTIME_POLICY VARCHAR(16) NOT NULL DEFAULT 'remind'`, "补 interview_account.OVERTIME_POLICY 失败")
+	addCol("SLOT_STARTED_AT", `ALTER TABLE interview_account ADD COLUMN SLOT_STARTED_AT DATETIME DEFAULT NULL`, "补 interview_account.SLOT_STARTED_AT 失败")
+	if !cols["QUEUE_ORDER"] {
+		addCol("QUEUE_ORDER", `ALTER TABLE interview_account ADD COLUMN QUEUE_ORDER INTEGER NOT NULL DEFAULT 0`, "补 interview_account.QUEUE_ORDER 失败")
+		// 存量按 ID 回填顺序，保证旧场也有可拖拽的初始队列。
+		if _, err := db.Exec(ctx, `
+UPDATE interview_account
+SET QUEUE_ORDER = ID
+WHERE QUEUE_ORDER IS NULL OR QUEUE_ORDER = 0`); err != nil {
+			g.Log().Warningf(ctx, "回填 interview_account.QUEUE_ORDER 失败: %v", err)
 		}
 	}
 	if _, err := db.Exec(ctx, `CREATE INDEX IF NOT EXISTS idx_interview_account_username ON interview_account(USERNAME)`); err != nil {
